@@ -11,6 +11,7 @@ import Lenis from 'lenis'
 import 'lenis/dist/lenis.css'
 
 import Intro from './components/Intro'
+import VaultAIWidget from './components/anime/VaultAIWidget'
 
 import Navbar from './components/layout/Navbar'
 import Sidebar from './components/layout/Sidebar'
@@ -31,6 +32,7 @@ import Channel from './pages/Channel'
 import AuthPage from './pages/AuthPage'
 import Settings from './pages/Settings'
 import NotFound from './pages/NotFound'
+import VaultAI from './pages/VaultAI'
 
 import { useAuthStore } from './features/auth/authStore'
 
@@ -103,7 +105,12 @@ function AppLayout() {
     location.pathname === '/signup'
 
   if (isAuthRoute) {
-    return <AuthPage />
+    return (
+      <>
+        <AuthPage />
+        <VaultAIWidget />
+      </>
+    )
   }
 
   return (
@@ -141,6 +148,8 @@ function AppLayout() {
 
             <Route path="/settings" element={<Settings />} />
 
+            <Route path="/vault-ai" element={<VaultAI />} />
+
             <Route
               path="/admin"
               element={<Home />}
@@ -154,6 +163,8 @@ function AppLayout() {
       </div>
 
       <MobileNav />
+
+      <VaultAIWidget />
     </div>
   )
 }
@@ -196,10 +207,13 @@ export default function App() {
 
   if (!introCompleted && !isAuthenticated) {
     return (
-      <Intro
-        onEnter={handleIntroEnter}
-        autoEnter
-      />
+      <>
+        <Intro
+          onEnter={handleIntroEnter}
+          autoEnter
+        />
+        <VaultAIWidget />
+      </>
     )
   }
 

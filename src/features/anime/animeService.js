@@ -1,6 +1,276 @@
 
 import { supabase } from '../../lib/supabase'
 
+const ANILIST_API = 'https://graphql.anilist.co'
+
+const normalizeAnime = (anime) => {
+  if (!anime) return null
+
+  return {
+    id: anime.id,
+    mal_id: anime.idMal,
+    title:
+      anime.title?.english ||
+      anime.title?.romaji ||
+      anime.title?.native ||
+      'Untitled',
+    titles: anime.title,
+    image:
+      anime.coverImage?.extraLarge ||
+      anime.coverImage?.large ||
+      anime.coverImage?.medium ||
+      '',
+    coverImage: anime.coverImage,
+    bannerImage: anime.bannerImage,
+    description: anime.description || '',
+    episodes: anime.episodes ?? null,
+    status: anime.status || null,
+    season: anime.season || null,
+    seasonYear: anime.seasonYear || null,
+    score: anime.averageScore ?? null,
+    averageScore: anime.averageScore ?? null,
+    popularity: anime.popularity ?? null,
+    genres: anime.genres || [],
+    format: anime.format || null,
+    url: anime.siteUrl || null,
+  }
+}
+
+const anilistRequest = async (query, variables = {}) => {
+  const response = await fetch(ANILIST_API, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      query,
+      variables,
+    }),
+  })
+
+  const result = await response.json()
+
+  if (!response.ok) {
+    throw new Error(
+      result?.errors?.[0]?.message ||
+      'AniList request failed.'
+    )
+  }
+
+  if (result.errors?.length) {
+    throw new Error(result.errors[0].message)
+  }
+
+  return result.data
+}
+
+const ANIME_FIELDS = `
+  id
+  idMal
+  title {
+    romaji
+    english
+    native
+  }
+  description
+  episodes
+  status
+  season
+  seasonYear
+  averageScore
+  popularity
+  genres
+  format
+  siteUrl
+  coverImage {
+    extraLarge
+    large
+    medium
+  }
+  bannerImage
+`
+
+export const searchAnime = async (
+  search,
+  options = {}
+) => {
+  const page = Math.max(1, Number(options.page) || 1)
+  const perPage = Math.min(
+    50,
+    Math.max(1, Number(options.perPage) || 20)
+  )
+
+  const query = `
+    query ($search: String, $page: Int, $perPage: Int) {
+      Page(page: $page, perPage: $perPage) {
+        pageInfo {
+          currentPage
+          hasNextPage
+          total
+        }
+        media(
+          search: $search
+          type: ANIME
+          sort: SEARCH_MATCH
+        ) {
+          ${ANIME_FIELDS}
+        }
+      }
+    }
+  `
+
+  const data = await anilistRequest(query, {
+    search: String(search || '').trim() || undefined,
+    page,
+    perPage,
+  })
+
+  return {
+    results: (data.Page.media || []).map(normalizeAnime),
+    pageInfo: data.Page.pageInfo,
+  }
+}
+
+export const getPopularAnime = async (options = {}) => {
+  const page = Math.max(1, Number(options.page) || 1)
+  const perPage = Math.min(
+    50,
+    Math.max(1, Number(options.perPage) || 20)
+  )
+
+  const query = `
+    query ($page: Int, $perPage: Int) {
+      Page(page: $page, perPage: $perPage) {
+        pageInfo {
+          currentPage
+          hasNextPage
+          total
+        }
+        media(
+          type: ANIME
+          sort: POPULARITY_DESC
+        ) {
+          ${ANIME_FIELDS}
+        }
+      }
+    }
+  `
+
+  const data = await anilistRequest(query, {
+    page,
+    perPage,
+  })
+
+  return {
+    results: (data.Page.media || []).map(normalizeAnime),
+    pageInfo: data.Page.pageInfo,
+  }
+}
+
+export const getTrendingAnime = async (options = {}) => {
+  const page = Math.max(1, Number(options.page) || 1)
+  const perPage = Math.min(
+    50,
+    Math.max(1, Number(options.perPage) || 20)
+  )
+
+  const query = `
+    query ($page: Int, $perPage: Int) {
+      Page(page: $page, perPage: $perPage) {
+        pageInfo {
+          currentPage
+          hasNextPage
+          total
+        }
+        media(
+          type: ANIME
+          sort: TRENDING_DESC
+        ) {
+          ${ANIME_FIELDS}
+        }
+      }
+    }
+  `
+
+  const data = await anilistRequest(query, {
+    page,
+    perPage,
+  })
+
+  return {
+    results: (data.Page.media || []).map(normalizeAnime),
+    pageInfo: data.Page.pageInfo,
+  }
+}
+
+export const getAnimeById = async (id) => {
+  const query = `
+    query ($id: Int) {
+      Media(id: $id, type: ANIME) {
+        ${ANIME_FIELDS}
+      }
+    }
+  `
+
+  const data = await anilistRequest(query, {
+    id: Number(id),
+  })
+
+  return normalizeAnime(data.Media)
+}
+
+export const getAnimeRecommendations = async (
+  id,
+  options = {}
+) => {
+  const page = Math.max(1, Number(options.page) || 1)
+  const perPage = Math.min(
+    20,
+    Math.max(1, Number(options.perPage) || 10)
+  )
+
+  const query = `
+    query ($id: Int, $page: Int, $perPage: Int) {
+      Media(id: $id, type: ANIME) {
+        recommendations(
+          page: $page
+          perPage: $perPage
+          sort: RATING_DESC
+        ) {
+          pageInfo {
+            currentPage
+            hasNextPage
+            total
+          }
+          nodes {
+            mediaRecommendation {
+              ${ANIME_FIELDS}
+            }
+          }
+        }
+      }
+    }
+  `
+
+  const data = await anilistRequest(query, {
+    id: Number(id),
+    page,
+    perPage,
+  })
+
+  const recommendations =
+    data.Media?.recommendations
+
+  return {
+    results: (recommendations?.nodes || [])
+      .map((node) => normalizeAnime(node.mediaRecommendation))
+      .filter(Boolean),
+    pageInfo: recommendations?.pageInfo || null,
+  }
+}
+
+
 const TABLES = {
   progress: 'anime_watch_progress',
   reviews: 'anime_reviews',

@@ -20,12 +20,21 @@ import CommentSection from '../components/comments/CommentSection'
 const PAGE_SIZE = 20
 const SEEN_SHORTS_KEY = 'anime-vault-seen-shorts-v1'
 
+const stars = Array.from({ length: 150 }, (_, i) => ({
+  id: i,
+  left: (i * 47.31 + 13.7) % 100,
+  top: (i * 29.73 + 7.4) % 100,
+  size: i % 11 === 0 ? 3 : i % 4 === 0 ? 2 : 1,
+  duration: 3 + ((i * 13) % 60) / 10,
+  delay: ((i * 17) % 50) / 10,
+  drift: ((i * 19) % 30) - 15,
+}))
+
 function readSeenShortIds() {
   try {
     const saved = JSON.parse(
       window.localStorage.getItem(SEEN_SHORTS_KEY) || '[]',
     )
-
     return new Set(Array.isArray(saved) ? saved.map(String) : [])
   } catch {
     return new Set()
@@ -38,13 +47,11 @@ function saveSeenShortIds(ids) {
       SEEN_SHORTS_KEY,
       JSON.stringify([...ids].slice(-1000)),
     )
-  } catch {
-  }
+  } catch {}
 }
 
 function rememberSeenShort(id) {
   if (!id) return
-
   const seen = readSeenShortIds()
   seen.add(String(id))
   saveSeenShortIds(seen)
@@ -65,21 +72,13 @@ function shuffleForThisVisit(items) {
   if (!items.length) return []
 
   const seen = readSeenShortIds()
-
-  const unseen = items.filter(
-    (item) => !seen.has(String(item.id)),
-  )
-
-  const watched = items.filter(
-    (item) => seen.has(String(item.id)),
-  )
+  const unseen = items.filter((item) => !seen.has(String(item.id)))
+  const watched = items.filter((item) => seen.has(String(item.id)))
 
   if (!unseen.length) {
     try {
       window.localStorage.removeItem(SEEN_SHORTS_KEY)
-    } catch {
-    }
-
+    } catch {}
     return shuffle(items)
   }
 
@@ -147,7 +146,6 @@ export default function Shorts() {
 
       try {
         const result = await shortService.getSavedShorts()
-
         if (cancelled) return
 
         if (!result?.success) {
@@ -155,10 +153,8 @@ export default function Shorts() {
           return
         }
 
-        const savedItems = result.shorts || []
-
         setSavedShortIds(
-          savedItems
+          (result.shorts || [])
             .map((item) => item.short_id || item.id)
             .filter(Boolean)
             .map(String),
@@ -171,7 +167,6 @@ export default function Shorts() {
     }
 
     loadSavedShorts()
-
     return () => {
       cancelled = true
     }
@@ -198,7 +193,6 @@ export default function Shorts() {
         if (cancelled) return
 
         const received = result?.shorts || []
-
         setHasMore(received.length >= PAGE_SIZE)
 
         if (result?.success && received.length) {
@@ -208,15 +202,12 @@ export default function Shorts() {
         }
       } catch (err) {
         if (!cancelled) {
-          setActionError(
-            err?.message || 'Unable to load Anime Shorts.',
-          )
+          setActionError(err?.message || 'Unable to load Anime Shorts.')
         }
       }
     }
 
     loadInitialShorts()
-
     return () => {
       cancelled = true
     }
@@ -224,7 +215,6 @@ export default function Shorts() {
 
   useEffect(() => {
     if (!user?.id || !shorts.length) return
-
     shorts.forEach((short) => {
       if (short?.id) checkLiked(short.id)
     })
@@ -247,7 +237,6 @@ export default function Shorts() {
       })
 
       const received = result?.shorts || []
-
       setHasMore(received.length >= PAGE_SIZE)
 
       if (result?.success && received.length) {
@@ -270,14 +259,10 @@ export default function Shorts() {
       }
 
       if (!result?.success) {
-        setActionError(
-          result?.error || 'Unable to load more Shorts.',
-        )
+        setActionError(result?.error || 'Unable to load more Shorts.')
       }
     } catch (err) {
-      setActionError(
-        err?.message || 'Unable to load more Shorts.',
-      )
+      setActionError(err?.message || 'Unable to load more Shorts.')
     } finally {
       loadingMoreRef.current = false
       setLoadingMore(false)
@@ -286,16 +271,10 @@ export default function Shorts() {
 
   const goToShort = useCallback((index) => {
     const currentShorts = useShortStore.getState().shorts
-
     if (!currentShorts.length) return
 
-    const safeIndex = Math.max(
-      0,
-      Math.min(index, currentShorts.length - 1),
-    )
-
+    const safeIndex = Math.max(0, Math.min(index, currentShorts.length - 1))
     const target = cardRefs.current.get(safeIndex)
-
     if (!target) return
 
     if (navigationTimeoutRef.current) {
@@ -306,10 +285,7 @@ export default function Shorts() {
     navigationTargetRef.current = safeIndex
     setActiveIndex(safeIndex)
 
-    target.scrollIntoView({
-      behavior: 'smooth',
-      block: 'start',
-    })
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
     navigationTimeoutRef.current = window.setTimeout(() => {
       if (navigationTargetRef.current === safeIndex) {
@@ -327,17 +303,12 @@ export default function Shorts() {
       return
     }
 
-    if (hasMore && !loadingMoreRef.current) {
-      loadMoreShorts()
-    }
+    if (hasMore && !loadingMoreRef.current) loadMoreShorts()
   }, [goToShort, hasMore, loadMoreShorts])
 
   const goPrevious = useCallback(() => {
     const previousIndex = activeIndexRef.current - 1
-
-    if (previousIndex >= 0) {
-      goToShort(previousIndex)
-    }
+    if (previousIndex >= 0) goToShort(previousIndex)
   }, [goToShort])
 
   useEffect(() => {
@@ -347,6 +318,7 @@ export default function Shorts() {
       (entries) => {
         if (navigationTargetRef.current !== null) {
           const targetIndex = navigationTargetRef.current
+
           const targetEntry = entries.find(
             (entry) =>
               Number(entry.target.dataset.shortIndex) === targetIndex,
@@ -372,24 +344,10 @@ export default function Shorts() {
 
           const rect = element.getBoundingClientRect()
           const visibleTop = Math.max(rect.top, 0)
-          const visibleBottom = Math.min(
-            rect.bottom,
-            window.innerHeight,
-          )
-
-          const visibleHeight = Math.max(
-            0,
-            visibleBottom - visibleTop,
-          )
-
-          const denominator = Math.min(
-            rect.height,
-            window.innerHeight,
-          )
-
-          const ratio = denominator > 0
-            ? visibleHeight / denominator
-            : 0
+          const visibleBottom = Math.min(rect.bottom, window.innerHeight)
+          const visibleHeight = Math.max(0, visibleBottom - visibleTop)
+          const denominator = Math.min(rect.height, window.innerHeight)
+          const ratio = denominator > 0 ? visibleHeight / denominator : 0
 
           if (ratio > bestRatio) {
             bestRatio = ratio
@@ -424,7 +382,6 @@ export default function Shorts() {
     if (!activeShort?.id) return
 
     const id = String(activeShort.id)
-
     if (viewRecordedRef.current.has(id)) return
 
     viewRecordedRef.current.add(id)
@@ -444,7 +401,6 @@ export default function Shorts() {
     }
 
     const id = String(shortId)
-
     if (likeRequestsRef.current.has(id)) return
 
     likeRequestsRef.current.add(id)
@@ -462,20 +418,13 @@ export default function Shorts() {
         : await likeShort(shortId)
 
       if (!result?.success) {
-        setActionError(
-          result?.error || 'Unable to update your like.',
-        )
+        setActionError(result?.error || 'Unable to update your like.')
       }
     } catch (err) {
-      setActionError(
-        err?.message || 'Unable to update your like.',
-      )
+      setActionError(err?.message || 'Unable to update your like.')
     } finally {
       likeRequestsRef.current.delete(id)
-
-      setBusyLikeIds((previous) =>
-        previous.filter((item) => item !== id),
-      )
+      setBusyLikeIds((previous) => previous.filter((item) => item !== id))
     }
   }, [user?.id, likeShort, unlikeShort])
 
@@ -504,9 +453,7 @@ export default function Shorts() {
       const result = await shortService.saveShort(shortId)
 
       if (!result?.success) {
-        setActionError(
-          result?.error || 'Unable to save this Short.',
-        )
+        setActionError(result?.error || 'Unable to save this Short.')
         return
       }
 
@@ -514,19 +461,12 @@ export default function Shorts() {
         previous.includes(id) ? previous : [...previous, id],
       )
 
-      setActionError(
-        result?.message || 'Short saved to My Vault.',
-      )
+      setActionError(result?.message || 'Short saved to My Vault.')
     } catch (err) {
-      setActionError(
-        err?.message || 'Unable to save this Short.',
-      )
+      setActionError(err?.message || 'Unable to save this Short.')
     } finally {
       saveRequestsRef.current.delete(id)
-
-      setBusySaveIds((previous) =>
-        previous.filter((item) => item !== id),
-      )
+      setBusySaveIds((previous) => previous.filter((item) => item !== id))
     }
   }, [user?.id, savedShortIds])
 
@@ -534,19 +474,15 @@ export default function Shorts() {
     if (!shortId) return
 
     const requestId = ++commentsRequestRef.current
-
     setCommentsShortId(shortId)
     setActionError('')
 
     try {
       await fetchComments(shortId)
-
       if (requestId !== commentsRequestRef.current) return
     } catch (err) {
       if (requestId === commentsRequestRef.current) {
-        setActionError(
-          err?.message || 'Unable to load comments.',
-        )
+        setActionError(err?.message || 'Unable to load comments.')
       }
     }
   }, [fetchComments])
@@ -566,9 +502,7 @@ export default function Shorts() {
           target.isContentEditable ||
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
         )
-      ) {
-        return
-      }
+      ) return
 
       if (event.key === 'ArrowDown') {
         event.preventDefault()
@@ -580,46 +514,59 @@ export default function Shorts() {
         goPrevious()
       }
 
-      if (event.key === 'Escape') {
-        closeComments()
-      }
+      if (event.key === 'Escape') closeComments()
     }
 
     window.addEventListener('keydown', handleKeyDown)
-
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-    }
+    return () => window.removeEventListener('keydown', handleKeyDown)
   }, [goNext, goPrevious, closeComments])
 
   function handleTouchStart(event) {
-    touchStartYRef.current =
-      event.touches[0]?.clientY ?? null
+    touchStartYRef.current = event.touches[0]?.clientY ?? null
   }
 
   function handleTouchEnd(event) {
     const startY = touchStartYRef.current
     const endY = event.changedTouches[0]?.clientY
-
     touchStartYRef.current = null
 
     if (startY == null || endY == null) return
 
     const distance = startY - endY
-
     if (Math.abs(distance) < 65) return
 
-    if (distance > 0) {
-      goNext()
-    } else {
-      goPrevious()
-    }
+    if (distance > 0) goNext()
+    else goPrevious()
   }
 
   const isInitialLoading = isLoading && shorts.length === 0
 
   return (
     <main className="shorts-page">
+      {/* Background is isolated to the Shorts page, not the app sidebar. */}
+      <div className="shorts-starfield" aria-hidden="true">
+        <div className="shorts-starfield-glow" />
+        {stars.map((star) => (
+          <span
+            key={star.id}
+            className={`shorts-star ${
+              star.size === 3
+                ? 'shorts-star-large'
+                : star.size === 2
+                  ? 'shorts-star-medium'
+                  : ''
+            }`}
+            style={{
+              left: `${star.left}%`,
+              top: `${star.top}%`,
+              '--star-duration': `${star.duration}s`,
+              '--star-delay': `${star.delay}s`,
+              '--star-drift': `${star.drift}px`,
+            }}
+          />
+        ))}
+      </div>
+
       <header className="shorts-header">
         <Link to="/" className="shorts-brand">
           <span className="shorts-brand-icon">
@@ -646,17 +593,14 @@ export default function Shorts() {
             <Clapperboard size={38} />
             <h2>Could not load Shorts</h2>
             <p>{actionError || error}</p>
-
             <button
               type="button"
               className="shorts-primary-button"
-              onClick={() => {
-                fetchShorts({
-                  limit: PAGE_SIZE,
-                  offset: 0,
-                  append: false,
-                })
-              }}
+              onClick={() => fetchShorts({
+                limit: PAGE_SIZE,
+                offset: 0,
+                append: false,
+              })}
             >
               <RefreshCw size={17} />
               Try again
@@ -666,10 +610,7 @@ export default function Shorts() {
           <div className="shorts-state">
             <Clapperboard size={42} />
             <h2>No published Shorts yet</h2>
-            <p>
-              Be the first to share an anime moment with the community.
-            </p>
-
+            <p>Be the first to share an anime moment with the community.</p>
             <Link to="/upload" className="shorts-primary-button">
               <Upload size={17} />
               Create a Short
@@ -700,18 +641,13 @@ export default function Shorts() {
                   <article
                     key={shortId}
                     ref={(element) => {
-                      if (element) {
-                        cardRefs.current.set(index, element)
-                      } else {
-                        cardRefs.current.delete(index)
-                      }
+                      if (element) cardRefs.current.set(index, element)
+                      else cardRefs.current.delete(index)
                     }}
                     data-short-index={index}
                     className={`shorts-feed-item ${
                       isActive ? 'is-active' : ''
-                    } ${
-                      isCommentOpen ? 'has-comments' : ''
-                    }`}
+                    } ${isCommentOpen ? 'has-comments' : ''}`}
                   >
                     <div className="shorts-video-column">
                       <div className="shorts-video-card">
@@ -737,12 +673,10 @@ export default function Shorts() {
                               rememberSeenShort(id)
 
                               Promise.resolve(recordView(shortId)).catch(
-                                (err) => {
-                                  console.error(
-                                    'Unable to record Short view:',
-                                    err,
-                                  )
-                                },
+                                (err) => console.error(
+                                  'Unable to record Short view:',
+                                  err,
+                                ),
                               )
                             }
                           }}
@@ -757,12 +691,9 @@ export default function Shorts() {
                       <div className="shorts-comments-panel">
                         <div className="shorts-comments-header">
                           <div>
-                            <span className="shorts-eyebrow">
-                              COMMUNITY
-                            </span>
+                            <span className="shorts-eyebrow">COMMUNITY</span>
                             <h3>Comments</h3>
                           </div>
-
                           <button
                             type="button"
                             onClick={closeComments}
@@ -771,7 +702,6 @@ export default function Shorts() {
                             <X size={19} />
                           </button>
                         </div>
-
                         <CommentSection
                           shortId={shortId}
                           onClose={closeComments}
@@ -793,24 +723,17 @@ export default function Shorts() {
                 <div className="shorts-end-message">
                   <Sparkles size={24} />
                   <h3>You're all caught up!</h3>
-                  <p>
-                    You've reached the end of the current Shorts feed.
-                  </p>
-
+                  <p>You've reached the end of the current Shorts feed.</p>
                   <button
                     type="button"
                     onClick={() => {
                       const freshOrder = shuffleForThisVisit(shorts)
-
-                      useShortStore.setState({
-                        shorts: freshOrder,
-                      })
-
+                      useShortStore.setState({ shorts: freshOrder })
                       activeIndexRef.current = 0
                       navigationTargetRef.current = 0
                       setActiveIndex(0)
 
-                      requestAnimationFrame(() => {
+                      window.requestAnimationFrame(() => {
                         cardRefs.current.get(0)?.scrollIntoView({
                           behavior: 'smooth',
                           block: 'start',
@@ -831,7 +754,6 @@ export default function Shorts() {
       {actionError && (
         <div className="shorts-toast" role="status">
           <span>{actionError}</span>
-
           <button
             type="button"
             onClick={() => setActionError('')}
@@ -852,36 +774,124 @@ const styles = `
   --accent: #ff8a00;
   --accent-light: #ffad42;
   --panel: #0a0a0a;
-  --text: #ffffff;
+  --text: #fff;
   --muted: #a1a1aa;
 
+  position: relative;
+  isolation: isolate;
   min-height: 100vh;
-  background: #000000;
+  background: #000;
   color: var(--text);
   font-family: inherit;
 }
 
-.shorts-page *,
-.shorts-page *::before,
-.shorts-page *::after {
+/* Don't allow global styles to paint opaque backgrounds over this layer. */
+.shorts-page,
+.shorts-page * {
   box-sizing: border-box;
 }
 
-.shorts-header {
+/* Starfield stays behind Shorts content and inside the Shorts page. */
+.shorts-starfield {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: transparent;
+}
+
+.shorts-starfield-glow {
+  position: absolute;
+  inset: -30%;
+  background:
+    radial-gradient(ellipse at 35% 45%, rgba(255,115,0,.09), transparent 38%),
+    radial-gradient(ellipse at 70% 60%, rgba(255,165,0,.06), transparent 35%);
+  animation: shorts-nebula-drift 35s ease-in-out infinite alternate;
+}
+
+.shorts-star {
+  position: absolute;
+  display: block;
+  width: 1px;
+  height: 1px;
+  border-radius: 50%;
+  background: #ff8a00;
+  opacity: .35;
+  box-shadow: 0 0 4px rgba(255,138,0,.75);
+  animation:
+    shorts-star-twinkle var(--star-duration) ease-in-out var(--star-delay) infinite,
+    shorts-star-drift calc(var(--star-duration) * 3) ease-in-out var(--star-delay) infinite alternate;
+}
+
+.shorts-star-medium {
+  width: 2px;
+  height: 2px;
+  background: #ff9d22;
+  box-shadow: 0 0 5px rgba(255,157,34,.8), 0 0 10px rgba(255,138,0,.3);
+}
+
+.shorts-star-large {
+  width: 3px;
+  height: 3px;
+  background: #ffb347;
+  box-shadow:
+    0 0 6px rgba(255,179,71,.95),
+    0 0 14px rgba(255,138,0,.65),
+    0 0 22px rgba(255,100,0,.2);
+}
+
+@keyframes shorts-star-twinkle {
+  0%, 100% { opacity: .15; }
+  50% { opacity: .95; }
+}
+
+@keyframes shorts-star-drift {
+  from { transform: translate3d(0,0,0); }
+  to { transform: translate3d(var(--star-drift),-18px,0); }
+}
+
+@keyframes shorts-nebula-drift {
+  from { transform: translate3d(-1%,-1%,0) scale(1); }
+  to { transform: translate3d(1%,1%,0) scale(1.04); }
+}
+
+/* Explicitly transparent feed wrappers: stars can show in the gutters. */
+.shorts-header,
+.shorts-feed-section,
+.shorts-layout,
+.shorts-feed,
+.shorts-feed-item,
+.shorts-video-column,
+.shorts-video-card {
   position: relative;
-  top: auto;
-  left: auto;
-  right: auto;
+  background: transparent;
+}
+
+.shorts-header,
+.shorts-feed-section {
   z-index: 1;
+}
+
+.shorts-toast {
+  position: fixed;
+  z-index: 110;
+}
+
+.shorts-header {
   width: 100%;
   min-height: 68px;
-  padding: 12px clamp(16px, 4vw, 48px);
+  padding: 12px clamp(16px,4vw,48px);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  background: #000000;
+  background: rgba(0,0,0,.42);
   border-bottom: 1px solid rgba(255,138,0,.16);
+  backdrop-filter: blur(8px);
 }
 
 .shorts-brand {
@@ -914,7 +924,7 @@ const styles = `
   gap: 8px;
   border: 1px solid rgba(255,138,0,.45);
   border-radius: 11px;
-  background: #111111;
+  background: rgba(10,10,10,.9);
   color: var(--accent-light);
   font: inherit;
   font-size: 13px;
@@ -933,7 +943,7 @@ const styles = `
 }
 
 .shorts-feed-section {
-  width: min(100% - 40px, 1200px);
+  width: min(100% - 40px,1200px);
   margin: 0 auto;
   padding-top: 28px;
 }
@@ -946,7 +956,7 @@ const styles = `
 }
 
 .shorts-feed {
-  width: min(100%, 1120px);
+  width: min(100%,1120px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -957,7 +967,7 @@ const styles = `
   width: 100%;
   max-width: 850px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0,1fr);
   align-items: center;
   gap: 22px;
   scroll-margin-top: 92px;
@@ -966,7 +976,7 @@ const styles = `
 
 .shorts-feed-item.has-comments {
   max-width: 1120px;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 390px);
+  grid-template-columns: minmax(0,1fr) minmax(320px,390px);
 }
 
 .shorts-video-column {
@@ -992,13 +1002,13 @@ const styles = `
 .shorts-comments-panel {
   width: 100%;
   min-width: 0;
-  max-height: min(720px, calc(100vh - 120px));
+  max-height: min(720px,calc(100vh - 120px));
   overflow-y: auto;
-  margin-top: 0;
   padding: 18px;
   border: 1px solid rgba(255,138,0,.2);
   border-radius: 16px;
-  background: #090909;
+  background: rgba(9,9,9,.96);
+  backdrop-filter: blur(15px);
   animation: comments-slide-in .3s ease;
 }
 
@@ -1021,7 +1031,7 @@ const styles = `
   place-items: center;
   border: 1px solid rgba(255,138,0,.2);
   border-radius: 10px;
-  background: #111111;
+  background: #111;
   color: white;
   cursor: pointer;
 }
@@ -1039,21 +1049,11 @@ const styles = `
 }
 
 @keyframes comments-slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(18px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
-.shorts-comments-panel::-webkit-scrollbar {
-  width: 5px;
-}
-
+.shorts-comments-panel::-webkit-scrollbar { width: 5px; }
 .shorts-comments-panel::-webkit-scrollbar-thumb {
   background: #75400d;
   border-radius: 10px;
@@ -1070,14 +1070,8 @@ const styles = `
   text-align: center;
 }
 
-.shorts-state > svg {
-  color: var(--accent);
-}
-
-.shorts-state h2 {
-  margin: 0;
-  font-size: 23px;
-}
+.shorts-state > svg { color: var(--accent); }
+.shorts-state h2 { margin: 0; font-size: 23px; }
 
 .shorts-state p {
   max-width: 420px;
@@ -1101,19 +1095,9 @@ const styles = `
   text-align: center;
 }
 
-.shorts-end-message > svg {
-  color: var(--accent);
-}
-
-.shorts-end-message h3 {
-  margin: 0;
-  color: white;
-  font-size: 18px;
-}
-
-.shorts-end-message p {
-  margin: 0;
-}
+.shorts-end-message > svg { color: var(--accent); }
+.shorts-end-message h3 { margin: 0; color: white; font-size: 18px; }
+.shorts-end-message p { margin: 0; }
 
 .shorts-end-message button {
   min-height: 39px;
@@ -1123,7 +1107,7 @@ const styles = `
   gap: 8px;
   border: 1px solid rgba(255,138,0,.4);
   border-radius: 10px;
-  background: #111111;
+  background: #111;
   color: var(--accent-light);
   font: inherit;
   font-size: 12px;
@@ -1143,28 +1127,23 @@ const styles = `
   animation: shorts-spin 1s linear infinite;
 }
 
-@keyframes shorts-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+@keyframes shorts-spin { to { transform: rotate(360deg); } }
 
 .shorts-toast {
-  position: fixed;
   right: 20px;
   bottom: 20px;
-  z-index: 110;
-  max-width: min(420px, calc(100vw - 40px));
+  max-width: min(420px,calc(100vw - 40px));
   padding: 13px 15px;
   display: flex;
   align-items: center;
   gap: 14px;
   border: 1px solid rgba(255,138,0,.4);
   border-radius: 12px;
-  background: #090909;
+  background: rgba(8,8,8,.97);
   color: white;
   box-shadow: 0 12px 40px rgba(0,0,0,.5);
   font-size: 13px;
+  backdrop-filter: blur(15px);
 }
 
 .shorts-toast button {
@@ -1176,35 +1155,27 @@ const styles = `
   cursor: pointer;
 }
 
-@media (max-width: 760px) {
+@media (max-width:760px) {
   .shorts-header {
     min-height: 60px;
     padding: 10px 14px;
   }
 
-  .shorts-brand {
-    font-size: 16px;
-  }
+  .shorts-brand { font-size: 16px; }
 
   .shorts-feed-section {
     width: calc(100% - 24px);
     padding-top: 20px;
   }
 
-  .shorts-layout {
-    padding: 0 2px 35px;
-  }
-
-  .shorts-feed {
-    width: 100%;
-    gap: 35px;
-  }
+  .shorts-layout { padding: 0 2px 35px; }
+  .shorts-feed { width: 100%; gap: 35px; }
 
   .shorts-feed-item,
   .shorts-feed-item.has-comments {
     width: 100%;
     max-width: 100%;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0,1fr);
     gap: 18px;
   }
 
@@ -1217,15 +1188,10 @@ const styles = `
     width: 100%;
     max-width: 100%;
     justify-content: center;
-    transition:
-      width .35s ease,
-      max-width .35s ease,
-      transform .35s ease;
+    transition: width .35s ease,max-width .35s ease,transform .35s ease;
   }
 
-  .shorts-feed-item.has-comments .shorts-video-column {
-    width: 100%;
-  }
+  .shorts-feed-item.has-comments .shorts-video-column { width: 100%; }
 
   .shorts-feed-item.has-comments .shorts-video-card {
     width: 76%;
@@ -1236,26 +1202,18 @@ const styles = `
   .shorts-comments-panel {
     width: 100%;
     max-height: 70vh;
-    margin-top: 0;
     padding: 14px;
     overflow-y: auto;
     animation: mobile-comments-open .35s ease;
   }
 
   @keyframes mobile-comments-open {
-    from {
-      opacity: 0;
-      transform: translateY(15px);
-    }
-
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
+    from { opacity: 0; transform: translateY(15px); }
+    to { opacity: 1; transform: translateY(0); }
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion:reduce) {
   .shorts-page *,
   .shorts-page *::before,
   .shorts-page *::after {
