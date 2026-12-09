@@ -4,7 +4,6 @@ import {
   Routes,
   Route,
   useLocation,
-  useNavigate,
 } from 'react-router-dom'
 import Lenis from 'lenis'
 
@@ -265,15 +264,8 @@ function AppLayout() {
 export default function App() {
   const [introCompleted, setIntroCompleted] = useState(false)
 
-  const navigate = useNavigate()
-  const location = useLocation()
-
   const initialized = useAuthStore(
     (state) => state.initialized,
-  )
-
-  const isAuthenticated = useAuthStore(
-    (state) => state.isAuthenticated,
   )
 
   const listenToAuthChanges = useAuthStore(
@@ -283,6 +275,8 @@ export default function App() {
   const initializeAuth = useAuthStore(
     (state) => state.initializeAuth,
   )
+
+  const location = useLocation()
 
   const isSeasonalClockRoute =
     location.pathname === '/system/seasonal-clock'
@@ -294,11 +288,7 @@ export default function App() {
 
   const handleIntroEnter = useCallback(() => {
     setIntroCompleted(true)
-
-    if (!isAuthenticated) {
-      navigate('/login', { replace: true })
-    }
-  }, [isAuthenticated, navigate])
+  }, [])
 
   if (!initialized) {
     return <LoadingScreen />
@@ -306,28 +296,24 @@ export default function App() {
 
   const shouldShowIntro =
     !introCompleted &&
-    !isAuthenticated &&
     !isSeasonalClockRoute
 
   return (
     <>
       <SeasonalThemeInitializer />
 
-      {shouldShowIntro ? (
-        <>
+      <SmoothScroll />
+      <ScrollToTop />
+
+      <AppLayout />
+
+      {shouldShowIntro && (
+        <div className="fixed inset-0 z-[10000]">
           <Intro
             onEnter={handleIntroEnter}
             autoEnter
           />
-
-          <VaultAIWidget />
-        </>
-      ) : (
-        <>
-          <SmoothScroll />
-          <ScrollToTop />
-          <AppLayout />
-        </>
+        </div>
       )}
     </>
   )

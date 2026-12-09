@@ -14,11 +14,11 @@ import {
   CheckCircle2,
   LogIn,
   UserPlus,
-  GitBranch,
-  Globe,
 } from 'lucide-react'
 
 import { useAuthStore } from '../features/auth/authStore'
+
+const INTRO_IMAGE = `${import.meta.env.BASE_URL}intro.png`
 
 export default function AuthPage() {
   const navigate = useNavigate()
@@ -26,7 +26,6 @@ export default function AuthPage() {
   const {
     signUp,
     signIn,
-    signInWithProvider,
     isSubmitting,
     isAuthenticated,
     error,
@@ -45,7 +44,6 @@ export default function AuthPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [formMessage, setFormMessage] = useState('')
   const [messageType, setMessageType] = useState('error')
-  const [activeProvider, setActiveProvider] = useState('')
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -65,36 +63,6 @@ export default function AuthPage() {
     setMessageType('error')
     clearError?.()
     clearMessages?.()
-  }
-
-  const handleProviderSignIn = async (provider) => {
-    if (isSubmitting || activeProvider) return
-
-    setFormMessage('')
-    setMessageType('error')
-    setActiveProvider(provider)
-
-    clearError?.()
-    clearMessages?.()
-
-    try {
-      const result = await signInWithProvider(provider)
-
-      if (!result?.success) {
-        setFormMessage(
-          result?.error ||
-            error ||
-            `Could not continue with ${provider}. Please try again.`
-        )
-        setActiveProvider('')
-      }
-    } catch (err) {
-      setFormMessage(
-        err?.message ||
-          `Could not continue with ${provider}. Please try again.`
-      )
-      setActiveProvider('')
-    }
   }
 
   const handleSubmit = async (event) => {
@@ -119,9 +87,7 @@ export default function AuthPage() {
       }
 
       if (password.length < 6) {
-        setFormMessage(
-          'Your password must contain at least 6 characters.'
-        )
+        setFormMessage('Your password must contain at least 6 characters.')
         return
       }
 
@@ -227,104 +193,215 @@ export default function AuthPage() {
   const isSuccess = messageType === 'success' && Boolean(formMessage)
 
   return (
-    <main className="relative flex h-[100dvh] min-h-0 w-full overflow-hidden bg-[#090909] text-white">
+    <main className="auth-shell relative h-[100dvh] max-h-[100dvh] min-h-0 w-full overflow-hidden bg-[#080604] text-white">
+      <style>{`
+        .auth-shell {
+          --av-orange: #ff6a00;
+          --av-orange-light: #ff963d;
+        }
+
+        .auth-scroll {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(255,106,0,.35) transparent;
+        }
+
+        .auth-scroll::-webkit-scrollbar {
+          width: 5px;
+        }
+
+        .auth-scroll::-webkit-scrollbar-thumb {
+          background: rgba(255,106,0,.35);
+          border-radius: 20px;
+        }
+
+        .auth-input {
+          width: 100%;
+          min-width: 0;
+          border: 1px solid rgba(255,255,255,.09);
+          background: rgba(255,255,255,.035);
+          border-radius: 12px;
+          padding: 13px 44px;
+          color: white;
+          outline: none;
+          font-size: 14px;
+          transition: border-color .2s, background .2s, box-shadow .2s;
+        }
+
+        .auth-input::placeholder {
+          color: #716b65;
+        }
+
+        .auth-input:focus {
+          border-color: rgba(255,106,0,.75);
+          background: rgba(255,106,0,.045);
+          box-shadow: 0 0 0 3px rgba(255,106,0,.09);
+        }
+
+        .auth-action {
+          transition: transform .2s, background .2s, border-color .2s;
+        }
+
+        .auth-action:hover:not(:disabled) {
+          transform: translateY(-1px);
+        }
+
+        @keyframes authFadeIn {
+          from {
+            opacity: 0;
+            transform: translateY(12px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+
+        .auth-appear {
+          animation: authFadeIn .35s ease-out both;
+        }
+
+        @media (max-height: 760px) and (min-width: 768px) {
+          .auth-card {
+            min-height: 0;
+          }
+
+          .auth-form-panel {
+            padding-top: 22px;
+            padding-bottom: 22px;
+          }
+
+          .auth-heading {
+            margin-bottom: 18px;
+          }
+
+          .auth-heading h2 {
+            font-size: 30px;
+          }
+
+          .auth-field {
+            margin-bottom: 12px;
+          }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .auth-shell *,
+          .auth-shell *::before,
+          .auth-shell *::after {
+            animation-duration: .01ms !important;
+            transition-duration: .01ms !important;
+          }
+        }
+      `}</style>
+
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -left-40 -top-40 h-[420px] w-[420px] rounded-full bg-orange-500/[0.10] blur-[120px]" />
-        <div className="absolute -bottom-48 -right-32 h-[480px] w-[480px] rounded-full bg-orange-600/[0.08] blur-[130px]" />
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_0%,#090909_75%)]" />
-        <div className="absolute inset-0 opacity-[0.035] [background-image:linear-gradient(rgba(255,255,255,0.5)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.5)_1px,transparent_1px)] [background-size:55px_55px]" />
+        <div className="absolute -left-40 -top-40 h-[400px] w-[400px] rounded-full bg-orange-500/[0.09] blur-[130px]" />
+        <div className="absolute -bottom-40 -right-40 h-[420px] w-[420px] rounded-full bg-orange-600/[0.07] blur-[130px]" />
       </div>
 
-      <div className="absolute right-4 top-4 z-30 sm:right-7 sm:top-6">
-        <button
-          type="button"
-          onClick={() => navigate('/', { replace: true })}
-          className="rounded-full border border-white/10 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-gray-300 backdrop-blur-xl transition-all duration-300 hover:border-orange-400/50 hover:bg-orange-500/10 hover:text-orange-300"
-        >
-          Skip for now
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={() => navigate('/', { replace: true })}
+        className="auth-action absolute right-4 top-4 z-30 rounded-full border border-white/10 bg-black/50 px-4 py-2 text-xs font-semibold text-gray-300 backdrop-blur-xl hover:border-orange-400/50 hover:text-orange-300 sm:right-6 sm:top-5"
+      >
+        Skip for now
+      </button>
 
-      <div className="relative z-10 flex min-h-0 w-full flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-7xl items-center justify-center px-4 py-20 sm:px-8 sm:py-12">
-          <div className="grid w-full max-w-5xl overflow-hidden rounded-[30px] border border-white/[0.08] bg-[#101010]/90 shadow-[0_25px_100px_rgba(0,0,0,0.55)] backdrop-blur-2xl md:grid-cols-2">
+      <div className="relative z-10 flex h-full min-h-0 w-full items-center justify-center p-2 sm:p-4">
+        <div className="auth-card grid h-full min-h-0 w-full max-w-6xl overflow-hidden rounded-2xl border border-white/[0.08] bg-[#100c09]/95 shadow-[0_25px_100px_rgba(0,0,0,.65)] sm:rounded-[26px] md:grid-cols-2">
 
-            <section className="relative hidden min-h-[620px] flex-col justify-between overflow-hidden border-r border-white/[0.06] bg-[#11100e] p-10 md:flex lg:p-12">
-              <div className="pointer-events-none absolute -right-28 top-20 h-72 w-72 animate-[slowFloat_9s_ease-in-out_infinite] rounded-full border border-orange-500/10" />
-              <div className="pointer-events-none absolute -right-16 top-32 h-48 w-48 animate-[slowFloat_7s_ease-in-out_infinite] rounded-full border border-orange-500/10" />
-              <div className="pointer-events-none absolute -bottom-32 -left-24 h-80 w-80 rounded-full bg-orange-500/[0.08] blur-[90px]" />
+          {/* LEFT CINEMATIC IMAGE */}
+          <section className="relative hidden min-h-0 flex-col justify-between overflow-hidden border-r border-white/[0.07] bg-[#080604] p-8 md:flex lg:p-11">
+            <img
+              src={INTRO_IMAGE}
+              alt="Anime Vault cinematic artwork"
+              className="absolute inset-0 h-full w-full object-cover object-center"
+              onError={(event) => {
+                event.currentTarget.style.display = 'none'
+              }}
+            />
 
-              <Link to="/" className="relative z-10 flex w-fit items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-500 shadow-lg shadow-orange-500/20">
-                  <Film size={23} className="text-black" />
-                </div>
-                <span className="text-xl font-black tracking-tight">
-                  Anime<span className="text-orange-400">Vault</span>
-                </span>
-              </Link>
+            <div className="absolute inset-0 bg-gradient-to-t from-[#080604]/95 via-[#080604]/45 to-[#080604]/25" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#080604]/65 via-transparent to-[#080604]/10" />
+            <div className="absolute inset-0 bg-orange-500/[0.06] mix-blend-screen" />
 
-              <div className="relative z-10 my-10">
-                <div className="mb-7 flex h-16 w-16 items-center justify-center rounded-2xl border border-orange-400/20 bg-orange-500/10 text-orange-400">
-                  <Sparkles size={32} />
-                </div>
+            <div className="pointer-events-none absolute -bottom-24 -left-24 h-80 w-80 rounded-full bg-orange-500/15 blur-[90px]" />
 
-                <p className="mb-4 text-xs font-bold uppercase tracking-[0.3em] text-orange-400">
-                  Your anime universe
-                </p>
-
-                <h1 className="max-w-md text-4xl font-black leading-[1.15] lg:text-5xl">
-                  Every story has a place.
-                  <span className="mt-2 block text-orange-400">
-                    Find yours.
-                  </span>
-                </h1>
-
-                <p className="mt-6 max-w-sm text-sm leading-7 text-gray-400">
-                  Discover anime, explore new worlds, watch Shorts and build
-                  your own personal anime collection.
-                </p>
-
-                <div className="mt-9 flex items-center gap-3">
-                  <div className="flex -space-x-2">
-                    <span className="h-8 w-8 rounded-full border-2 border-[#11100e] bg-orange-400" />
-                    <span className="h-8 w-8 rounded-full border-2 border-[#11100e] bg-orange-600" />
-                    <span className="h-8 w-8 rounded-full border-2 border-[#11100e] bg-amber-300" />
-                  </div>
-                  <span className="text-xs text-gray-400">
-                    Your next favourite anime awaits.
-                  </span>
-                </div>
+            <Link
+              to="/"
+              className="relative z-10 flex w-fit items-center gap-3"
+            >
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-orange-300/20 bg-orange-500 text-black shadow-lg shadow-orange-500/20">
+                <Film size={22} />
               </div>
 
-              <p className="relative z-10 text-xs text-gray-600">
-                Made for anime fans, by anime fans.
-              </p>
-            </section>
+              <span className="text-xl font-black tracking-tight">
+                Anime<span className="text-orange-400">Vault</span>
+              </span>
+            </Link>
 
-            <section className="flex min-w-0 flex-col justify-center p-6 sm:p-10 lg:p-12">
-              <div className="mb-7 flex items-center gap-3 md:hidden">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500">
-                  <Film size={21} className="text-black" />
+            <div className="relative z-10 my-6 max-w-lg">
+              <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-orange-400/20 bg-orange-500/10 text-orange-300 backdrop-blur-xl">
+                <Sparkles size={28} />
+              </div>
+
+              <p className="mb-3 text-[10px] font-bold uppercase tracking-[0.3em] text-orange-400">
+                Your anime universe
+              </p>
+
+              <h1 className="text-4xl font-black leading-[1.08] tracking-tight lg:text-5xl">
+                Every story has a place.
+                <span className="mt-2 block text-orange-400">
+                  Find yours.
+                </span>
+              </h1>
+
+              <p className="mt-5 max-w-sm text-sm leading-6 text-gray-300/80">
+                Discover anime, explore new worlds, watch Shorts and build
+                your own personal anime collection.
+              </p>
+
+              <div className="mt-7 flex items-center gap-3">
+                <div className="flex -space-x-2">
+                  <span className="h-7 w-7 rounded-full border-2 border-[#100c09] bg-orange-300" />
+                  <span className="h-7 w-7 rounded-full border-2 border-[#100c09] bg-orange-500" />
+                  <span className="h-7 w-7 rounded-full border-2 border-[#100c09] bg-amber-600" />
                 </div>
+
+                <span className="text-xs text-gray-300/75">
+                  Your next favourite anime awaits.
+                </span>
+              </div>
+            </div>
+
+            <p className="relative z-10 text-[11px] text-white/50">
+              Made for anime fans, by anime fans.
+            </p>
+          </section>
+
+          {/* RIGHT AUTH PANEL */}
+          <section className="auth-form-panel auth-scroll flex min-h-0 min-w-0 flex-col overflow-y-auto overscroll-contain p-5 sm:p-8 lg:p-10">
+            <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
+              <div className="mb-5 flex items-center gap-3 md:hidden">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-500 text-black">
+                  <Film size={20} />
+                </div>
+
                 <span className="text-lg font-black">
                   Anime<span className="text-orange-400">Vault</span>
                 </span>
               </div>
 
-              <div
-                key={mode}
-                className="animate-[authAppear_500ms_ease-out_both]"
-              >
-                <div className="mb-7">
-                  <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-orange-400/20 bg-orange-500/10 px-3 py-1.5 text-xs font-bold text-orange-400">
+              <div key={mode} className="auth-appear">
+                <div className="auth-heading mb-5">
+                  <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-orange-400/20 bg-orange-500/[0.08] px-3 py-1.5 text-[10px] font-bold tracking-wide text-orange-300">
                     {mode === 'signup' ? (
                       <>
-                        <UserPlus size={14} />
+                        <UserPlus size={13} />
                         JOIN ANIMEVAULT
                       </>
                     ) : (
                       <>
-                        <LogIn size={14} />
+                        <LogIn size={13} />
                         WELCOME BACK
                       </>
                     )}
@@ -334,87 +411,47 @@ export default function AuthPage() {
                     {mode === 'signup' ? 'Create account' : 'Welcome back'}
                   </h2>
 
-                  <p className="mt-3 text-sm leading-6 text-gray-400">
+                  <p className="mt-2 text-sm leading-5 text-gray-400">
                     {mode === 'signup'
                       ? 'Create your account and enter your anime universe.'
                       : 'Log in to continue your AnimeVault journey.'}
                   </p>
                 </div>
 
-                <div className="mb-6 rounded-2xl border border-orange-400/15 bg-orange-500/[0.07] p-4">
+                <div className="mb-5 rounded-xl border border-orange-400/15 bg-orange-500/[0.045] p-3.5">
                   <div className="flex gap-3">
-                    <div className="mt-0.5 text-orange-400">
-                      <Sparkles size={18} />
-                    </div>
+                    <Sparkles size={17} className="mt-0.5 shrink-0 text-orange-400" />
+
                     <div>
-                      <p className="text-sm font-bold text-orange-300">
+                      <p className="text-xs font-bold text-orange-300">
                         {mode === 'signup'
-                          ? 'New to AnimeVault?'
-                          : 'Already have an account?'}
+                          ? 'Welcome to your new universe'
+                          : 'Your anime universe is waiting'}
                       </p>
+
                       <p className="mt-1 text-xs leading-5 text-gray-400">
                         {mode === 'signup'
-                          ? 'Create an account below, or use Google or GitHub to continue.'
-                          : 'Use the same email and password you registered with, or continue using a connected provider.'}
+                          ? 'Create your account below to get started.'
+                          : 'Enter your account details to continue.'}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => handleProviderSignIn('google')}
-                    disabled={isSubmitting || Boolean(activeProvider)}
-                    className="group flex w-full items-center justify-center gap-3 rounded-xl border border-white/10 bg-white/[0.04] py-3.5 text-sm font-bold text-gray-200 transition-all duration-300 hover:border-orange-400/40 hover:bg-orange-500/[0.07] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {activeProvider === 'google' ? (
-                      <LoaderCircle size={19} className="animate-spin" />
-                    ) : (
-                      <Globe size={19} className="text-orange-400" />
-                    )}
-                    {activeProvider === 'google'
-                      ? 'Connecting to Google...'
-                      : 'Continue with Google'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleProviderSignIn('github')}
-                    disabled={isSubmitting || Boolean(activeProvider)}
-                    className="group flex w-full items-center justify-center gap-3 rounded-xl border border-white/10 bg-white/[0.04] py-3.5 text-sm font-bold text-gray-200 transition-all duration-300 hover:border-orange-400/40 hover:bg-orange-500/[0.07] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {activeProvider === 'github' ? (
-                      <LoaderCircle size={19} className="animate-spin" />
-                    ) : (
-                      <GitBranch size={19} className="text-orange-400" />
-                    )}
-                    {activeProvider === 'github'
-                      ? 'Connecting to GitHub...'
-                      : 'Continue with GitHub'}
-                  </button>
-                </div>
-
-                <div className="my-6 flex items-center gap-4">
-                  <div className="h-px flex-1 bg-white/10" />
-                  <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-gray-600">
-                    Or continue with email
-                  </span>
-                  <div className="h-px flex-1 bg-white/10" />
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} className="space-y-3.5">
                   {mode === 'signup' && (
                     <>
-                      <div>
-                        <label className="mb-2 block text-xs font-semibold text-gray-300">
+                      <div className="auth-field">
+                        <label className="mb-1.5 block text-xs font-semibold text-gray-300">
                           Display name
                         </label>
+
                         <div className="relative">
                           <UserRound
-                            size={17}
+                            size={16}
                             className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"
                           />
+
                           <input
                             type="text"
                             value={profileName}
@@ -422,44 +459,48 @@ export default function AuthPage() {
                             placeholder="What should we call you?"
                             autoComplete="nickname"
                             required
-                            className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-3.5 pl-11 pr-4 text-sm text-white outline-none transition-all duration-300 placeholder:text-gray-600 focus:border-orange-400/60 focus:bg-orange-500/[0.04] focus:ring-2 focus:ring-orange-500/10"
+                            className="auth-input"
                           />
                         </div>
                       </div>
 
-                      <div>
-                        <label className="mb-2 block text-xs font-semibold text-gray-300">
+                      <div className="auth-field">
+                        <label className="mb-1.5 block text-xs font-semibold text-gray-300">
                           Favourite anime
                           <span className="ml-2 font-normal text-gray-600">
                             Optional
                           </span>
                         </label>
+
                         <div className="relative">
                           <Film
-                            size={17}
+                            size={16}
                             className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"
                           />
+
                           <input
                             type="text"
                             value={favoriteAnime}
                             onChange={(e) => setFavoriteAnime(e.target.value)}
                             placeholder="e.g. Naruto"
-                            className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-3.5 pl-11 pr-4 text-sm text-white outline-none transition-all duration-300 placeholder:text-gray-600 focus:border-orange-400/60 focus:bg-orange-500/[0.04] focus:ring-2 focus:ring-orange-500/10"
+                            className="auth-input"
                           />
                         </div>
                       </div>
                     </>
                   )}
 
-                  <div>
-                    <label className="mb-2 block text-xs font-semibold text-gray-300">
+                  <div className="auth-field">
+                    <label className="mb-1.5 block text-xs font-semibold text-gray-300">
                       Email address
                     </label>
+
                     <div className="relative">
                       <Mail
-                        size={17}
+                        size={16}
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"
                       />
+
                       <input
                         type="email"
                         value={email}
@@ -467,20 +508,22 @@ export default function AuthPage() {
                         placeholder="you@example.com"
                         autoComplete="email"
                         required
-                        className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-3.5 pl-11 pr-4 text-sm text-white outline-none transition-all duration-300 placeholder:text-gray-600 focus:border-orange-400/60 focus:bg-orange-500/[0.04] focus:ring-2 focus:ring-orange-500/10"
+                        className="auth-input"
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <label className="mb-2 block text-xs font-semibold text-gray-300">
+                  <div className="auth-field">
+                    <label className="mb-1.5 block text-xs font-semibold text-gray-300">
                       Password
                     </label>
+
                     <div className="relative">
                       <LockKeyhole
-                        size={17}
+                        size={16}
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"
                       />
+
                       <input
                         type={showPassword ? 'text' : 'password'}
                         value={password}
@@ -492,35 +535,36 @@ export default function AuthPage() {
                             : 'current-password'
                         }
                         required
-                        className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-3.5 pl-11 pr-12 text-sm text-white outline-none transition-all duration-300 placeholder:text-gray-600 focus:border-orange-400/60 focus:bg-orange-500/[0.04] focus:ring-2 focus:ring-orange-500/10"
+                        className="auth-input"
                       />
+
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 transition-colors hover:text-orange-400"
-                        aria-label={
-                          showPassword ? 'Hide password' : 'Show password'
-                        }
+                        className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-orange-400"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
                       >
                         {showPassword ? (
-                          <EyeOff size={17} />
+                          <EyeOff size={16} />
                         ) : (
-                          <Eye size={17} />
+                          <Eye size={16} />
                         )}
                       </button>
                     </div>
                   </div>
 
                   {mode === 'signup' && (
-                    <div>
-                      <label className="mb-2 block text-xs font-semibold text-gray-300">
+                    <div className="auth-field">
+                      <label className="mb-1.5 block text-xs font-semibold text-gray-300">
                         Confirm password
                       </label>
+
                       <div className="relative">
                         <LockKeyhole
-                          size={17}
+                          size={16}
                           className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"
                         />
+
                         <input
                           type={showConfirmPassword ? 'text' : 'password'}
                           value={confirmPassword}
@@ -528,14 +572,15 @@ export default function AuthPage() {
                           placeholder="Enter your password again"
                           autoComplete="new-password"
                           required
-                          className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-3.5 pl-11 pr-12 text-sm text-white outline-none transition-all duration-300 placeholder:text-gray-600 focus:border-orange-400/60 focus:bg-orange-500/[0.04] focus:ring-2 focus:ring-orange-500/10"
+                          className="auth-input"
                         />
+
                         <button
                           type="button"
                           onClick={() =>
                             setShowConfirmPassword(!showConfirmPassword)
                           }
-                          className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 transition-colors hover:text-orange-400"
+                          className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-orange-400"
                           aria-label={
                             showConfirmPassword
                               ? 'Hide password'
@@ -543,9 +588,9 @@ export default function AuthPage() {
                           }
                         >
                           {showConfirmPassword ? (
-                            <EyeOff size={17} />
+                            <EyeOff size={16} />
                           ) : (
-                            <Eye size={17} />
+                            <Eye size={16} />
                           )}
                         </button>
                       </div>
@@ -561,11 +606,9 @@ export default function AuthPage() {
                       }`}
                     >
                       {isSuccess && (
-                        <CheckCircle2
-                          size={16}
-                          className="mt-0.5 shrink-0"
-                        />
+                        <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
                       )}
+
                       <div className="min-w-0 flex-1">
                         {displayMessage}
 
@@ -575,9 +618,9 @@ export default function AuthPage() {
                             <button
                               type="button"
                               onClick={() => switchMode('login')}
-                              className="mt-2 block font-bold text-orange-300 underline underline-offset-4 transition-colors hover:text-orange-200"
+                              className="mt-1 block font-bold text-orange-300 underline underline-offset-4"
                             >
-                              Go to login <ArrowRight className="ml-1 inline" size={13} />
+                              Go to login
                             </button>
                           )}
                       </div>
@@ -586,8 +629,8 @@ export default function AuthPage() {
 
                   <button
                     type="submit"
-                    disabled={isSubmitting || Boolean(activeProvider)}
-                    className="group flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500 py-4 text-sm font-black text-black shadow-lg shadow-orange-500/15 transition-all duration-300 hover:-translate-y-0.5 hover:bg-orange-400 hover:shadow-orange-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+                    disabled={isSubmitting}
+                    className="auth-action group flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-orange-400 py-3.5 text-sm font-black text-black shadow-lg shadow-orange-500/15 hover:from-orange-400 hover:to-amber-300 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isSubmitting ? (
                       <>
@@ -599,72 +642,42 @@ export default function AuthPage() {
                         {mode === 'signup'
                           ? 'Create my account'
                           : 'Log in'}
+
                         <ArrowRight
                           size={17}
-                          className="transition-transform duration-300 group-hover:translate-x-1"
+                          className="transition-transform group-hover:translate-x-1"
                         />
                       </>
                     )}
                   </button>
                 </form>
 
-                <div className="mt-7 text-center">
-                  <p className="text-sm text-gray-500">
+                <div className="mt-5 text-center">
+                  <p className="text-xs text-gray-500 sm:text-sm">
                     {mode === 'signup'
                       ? 'Already have an account?'
                       : 'New to AnimeVault?'}
+
                     <button
                       type="button"
                       onClick={() =>
                         switchMode(mode === 'signup' ? 'login' : 'signup')
                       }
-                      className="ml-2 font-bold text-orange-400 transition-colors duration-300 hover:text-orange-300"
+                      className="ml-2 font-bold text-orange-400 hover:text-orange-300"
                     >
                       {mode === 'signup' ? 'Log in' : 'Create account'}
                     </button>
                   </p>
                 </div>
 
-                <p className="mt-8 text-center text-[10px] leading-5 text-gray-600">
-                  By continuing, you agree to use AnimeVault respectfully and
-                  keep your account details secure.
+                <p className="mt-5 text-center text-[10px] leading-4 text-gray-600">
+                  Keep your account details secure and enjoy your anime universe.
                 </p>
               </div>
-            </section>
-          </div>
+            </div>
+          </section>
         </div>
       </div>
-
-      <style>{`
-        @keyframes authAppear {
-          from {
-            opacity: 0;
-            transform: translateY(16px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-
-        @keyframes slowFloat {
-          0%, 100% {
-            transform: translateY(0) rotate(0deg);
-          }
-          50% {
-            transform: translateY(-18px) rotate(8deg);
-          }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          *, *::before, *::after {
-            animation-duration: 0.01ms !important;
-            animation-iteration-count: 1 !important;
-            scroll-behavior: auto !important;
-            transition-duration: 0.01ms !important;
-          }
-        }
-      `}</style>
     </main>
   )
 }

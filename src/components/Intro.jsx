@@ -1,183 +1,552 @@
-import { useEffect, useState } from 'react'
 
-export default function Intro({ onEnter, autoEnter = false }) {
-  const [imageLoaded, setImageLoaded] = useState(false)
-  const [showContent, setShowContent] = useState(false)
-  const [showButton, setShowButton] = useState(false)
-  const [imageError, setImageError] = useState(false)
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { SkipForward, Volume2, VolumeX, Play } from 'lucide-react'
+import { AnimatePresence, motion } from 'framer-motion'
 
-  const logo = `${import.meta.env.BASE_URL}intro.png`
+const INTRO_VIDEO = `${import.meta.env.BASE_URL}videos/anime-vault-intro.mp4`
+
+export default function Intro({ onEnter, autoEnter = true }) {
+  const videoRef = useRef(null)
+  const fadeTimerRef = useRef(null)
+
+  const [muted, setMuted] = useState(false)
+  const [videoLoading, setVideoLoading] = useState(true)
+  const [videoFailed, setVideoFailed] = useState(false)
+  const [videoReady, setVideoReady] = useState(false)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [exiting, setExiting] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [soundBlocked, setSoundBlocked] = useState(false)
+
+  const finishIntro = useCallback(() => {
+    if (exiting) return
+
+    setExiting(true)
+
+    if (fadeTimerRef.current) {
+      clearTimeout(fadeTimerRef.current)
+    }
+
+    fadeTimerRef.current = setTimeout(() => {
+      onEnter?.()
+    }, 750)
+  }, [exiting, onEnter])
+
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current
+    const nextMuted = !muted
+
+    setMuted(nextMuted)
+
+    if (video) {
+      video.muted = nextMuted
+
+      if (!nextMuted) {
+        video.play().catch(() => {
+          setSoundBlocked(true)
+        })
+      } else {
+        setSoundBlocked(false)
+      }
+    }
+  }, [muted])
+
+  const startVideo = useCallback(async () => {
+    const video = videoRef.current
+
+    if (!video) return
+
+    video.muted = muted
+
+    try {
+      await video.play()
+      setSoundBlocked(false)
+      setVideoFailed(false)
+    } catch {
+      video.muted = true
+      setMuted(true)
+
+      try {
+        await video.play()
+      } catch {
+        setIsPlaying(false)
+      }
+
+      setSoundBlocked(true)
+    }
+  }, [muted])
 
   useEffect(() => {
-    if (!imageLoaded) return
+    if (!autoEnter) return
 
-    const contentTimer = setTimeout(() => {
-      setShowContent(true)
-    }, 500)
+    const video = videoRef.current
+    if (!video) return
 
-    let buttonTimer
-    let enterTimer
+    video.muted = muted
 
-    if (!autoEnter) {
-      buttonTimer = setTimeout(() => {
-        setShowButton(true)
-      }, 1200)
-    } else {
-      enterTimer = setTimeout(() => {
-        onEnter?.()
-      }, 5000)
+    const attemptPlayback = async () => {
+      try {
+        await video.play()
+        setIsPlaying(true)
+      } catch {
+        setSoundBlocked(true)
+        setIsPlaying(false)
+      }
     }
+
+    attemptPlayback()
 
     return () => {
-      clearTimeout(contentTimer)
-
-      if (buttonTimer) clearTimeout(buttonTimer)
-      if (enterTimer) clearTimeout(enterTimer)
+      if (fadeTimerRef.current) {
+        clearTimeout(fadeTimerRef.current)
+      }
     }
-  }, [imageLoaded, autoEnter, onEnter])
+  }, [autoEnter])
 
-  const handleImageLoad = () => {
-    setImageLoaded(true)
-    setImageError(false)
+  const handleLoadedData = () => {
+    setVideoLoading(false)
+    setVideoReady(true)
+    setVideoFailed(false)
   }
 
-  const handleImageError = () => {
-    setImageLoaded(true)
-    setImageError(true)
+  const handleTimeUpdate = () => {
+    const video = videoRef.current
+
+    if (!video || !video.duration) return
+
+    setProgress((video.currentTime / video.duration) * 100)
+  }
+
+  const handleVideoEnded = () => {
+    finishIntro()
+  }
+
+  const handleVideoError = () => {
+    setVideoLoading(false)
+    setVideoFailed(true)
   }
 
   return (
-    <main className="fixed inset-0 z-[9999] min-h-screen overflow-hidden bg-[#07050d] text-white">
-      <div className="absolute inset-0">
-        {!imageError ? (
-          <img
-            src={logo}
-            alt="Anime Vault"
-            onLoad={handleImageLoad}
-            onError={handleImageError}
-            className="h-full w-full animate-[introZoom_12s_ease-out_forwards] object-cover object-center"
-          />
-        ) : (
-          <div className="absolute inset-0 bg-gradient-to-br from-[#07050d] via-[#1a0b2e] to-[#07050d]" />
-        )}
-      </div>
-
-      <div className="absolute inset-0 bg-black/25" />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#07050d] via-transparent to-black/30" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#07050d]/40 via-transparent to-[#07050d]/30" />
-
-      <div className="absolute -bottom-40 left-1/2 h-96 w-[700px] -translate-x-1/2 rounded-full bg-purple-700/25 blur-[130px]" />
-
-      {!imageLoaded && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#07050d]">
-          <div className="flex flex-col items-center">
-            <div className="h-10 w-10 animate-spin rounded-full border-2 border-purple-500/20 border-t-purple-400" />
-
-            <p className="mt-5 text-xs font-bold tracking-[4px] text-purple-300">
-              LOADING ANIME VAULT
-            </p>
-          </div>
-        </div>
-      )}
-
-      <div className="relative z-10 flex min-h-screen flex-col items-center justify-end px-5 pb-16 text-center sm:pb-20">
-        <div
-          className={`transition-all duration-1000 ${
-            showContent
-              ? 'translate-y-0 opacity-100'
-              : 'translate-y-8 opacity-0'
-          }`}
+    <AnimatePresence>
+      {!exiting && (
+        <motion.div
+          className="av-intro"
+          initial={{ opacity: 1 }}
+          animate={{ opacity: exiting ? 0 : 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.75, ease: 'easeInOut' }}
         >
-          <p className="text-[10px] font-bold tracking-[5px] text-purple-200 sm:text-xs sm:tracking-[8px]">
-            YOUR ANIME UNIVERSE
-          </p>
+          <style>{`
+            .av-intro {
+              position: fixed;
+              inset: 0;
+              z-index: 99999;
+              overflow: hidden;
+              background: #020611;
+              color: #fff;
+              font-family: Inter, system-ui, sans-serif;
+              isolation: isolate;
+            }
 
-          <h1 className="mt-4 text-3xl font-black tracking-[3px] drop-shadow-[0_0_20px_rgba(168,85,247,0.8)] sm:text-5xl sm:tracking-[6px]">
-            ENTER THE VAULT
-          </h1>
+            .av-intro-video {
+              position: absolute;
+              inset: 0;
+              width: 100%;
+              height: 100%;
+              object-fit: cover;
+              object-position: center;
+              opacity: 0;
+              transition: opacity 1.2s ease;
+            }
 
-          <p className="mx-auto mt-4 max-w-md text-xs leading-6 text-gray-200 sm:text-sm">
-            Discover new worlds. Explore unforgettable stories.
-            Experience anime like never before.
-          </p>
-        </div>
+            .av-intro-video.ready {
+              opacity: 1;
+            }
 
-        {!autoEnter && (
-          <div
-            className={`mt-9 transition-all duration-1000 ${
-              showButton
-                ? 'translate-y-0 opacity-100'
-                : 'pointer-events-none translate-y-8 opacity-0'
-            }`}
+            .av-intro-overlay {
+              position: absolute;
+              inset: 0;
+              pointer-events: none;
+              background:
+                linear-gradient(90deg, rgba(2,6,17,.8) 0%, rgba(2,6,17,.25) 48%, rgba(2,6,17,.35) 100%),
+                linear-gradient(0deg, rgba(2,6,17,.9) 0%, transparent 35%, rgba(2,6,17,.2) 100%);
+            }
+
+            .av-intro-glow {
+              position: absolute;
+              inset: -20%;
+              pointer-events: none;
+              background:
+                radial-gradient(circle at 20% 50%, rgba(0,153,255,.18), transparent 35%),
+                radial-gradient(circle at 80% 30%, rgba(0,225,255,.12), transparent 30%);
+              animation: av-glow 7s ease-in-out infinite alternate;
+            }
+
+            @keyframes av-glow {
+              from { transform: scale(1); opacity: .6; }
+              to { transform: scale(1.12); opacity: 1; }
+            }
+
+            .av-intro-content {
+              position: absolute;
+              inset: 0;
+              display: flex;
+              flex-direction: column;
+              justify-content: center;
+              align-items: flex-start;
+              padding: clamp(24px, 7vw, 100px);
+              pointer-events: none;
+            }
+
+            .av-intro-content > * {
+              pointer-events: auto;
+            }
+
+            .av-intro-eyebrow {
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              color: #8ceaff;
+              font-size: 11px;
+              font-weight: 800;
+              letter-spacing: .34em;
+              text-transform: uppercase;
+              margin-bottom: 22px;
+            }
+
+            .av-intro-dot {
+              width: 7px;
+              height: 7px;
+              border-radius: 50%;
+              background: #00d9ff;
+              box-shadow: 0 0 18px #00d9ff;
+              animation: av-pulse 1.5s infinite;
+            }
+
+            @keyframes av-pulse {
+              50% { opacity: .35; }
+            }
+
+            .av-intro-title {
+              max-width: 850px;
+              margin: 0;
+              font-size: clamp(48px, 10vw, 118px);
+              font-weight: 950;
+              line-height: .88;
+              letter-spacing: -.075em;
+              text-transform: uppercase;
+              text-shadow: 0 8px 40px rgba(0,0,0,.55);
+            }
+
+            .av-intro-title span {
+              display: block;
+              color: #69e8ff;
+              text-shadow: 0 0 45px rgba(0,194,255,.35);
+            }
+
+            .av-intro-subtitle {
+              margin-top: 25px;
+              color: rgba(232,247,255,.76);
+              font-size: clamp(12px, 1.6vw, 16px);
+              letter-spacing: .16em;
+              text-transform: uppercase;
+            }
+
+            .av-intro-controls {
+              position: absolute;
+              right: clamp(18px, 4vw, 55px);
+              bottom: clamp(25px, 5vh, 55px);
+              display: flex;
+              align-items: center;
+              gap: 12px;
+              z-index: 5;
+            }
+
+            .av-intro-button {
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              gap: 10px;
+              min-height: 46px;
+              padding: 0 19px;
+              border: 1px solid rgba(137,224,255,.3);
+              border-radius: 999px;
+              color: #fff;
+              background: rgba(5,18,35,.68);
+              backdrop-filter: blur(16px);
+              font-size: 12px;
+              font-weight: 800;
+              letter-spacing: .08em;
+              text-transform: uppercase;
+              cursor: pointer;
+              transition: .25s ease;
+            }
+
+            .av-intro-button:hover {
+              border-color: #62e6ff;
+              background: rgba(0,145,210,.25);
+              transform: translateY(-2px);
+            }
+
+            .av-intro-button.primary {
+              color: #04101a;
+              border-color: #7cecff;
+              background: #7cecff;
+              box-shadow: 0 0 30px rgba(0,200,255,.2);
+            }
+
+            .av-intro-button.primary:hover {
+              background: #fff;
+              border-color: #fff;
+            }
+
+            .av-intro-progress {
+              position: absolute;
+              left: 0;
+              right: 0;
+              bottom: 0;
+              height: 3px;
+              background: rgba(255,255,255,.1);
+              z-index: 6;
+            }
+
+            .av-intro-progress-fill {
+              height: 100%;
+              width: 0%;
+              background: linear-gradient(90deg, #0077ff, #5eeeff);
+              box-shadow: 0 0 18px #00bfff;
+              transition: width .2s linear;
+            }
+
+            .av-intro-loading {
+              position: absolute;
+              inset: 0;
+              display: flex;
+              flex-direction: column;
+              justify-content: center;
+              align-items: center;
+              gap: 18px;
+              background:
+                radial-gradient(ellipse at center, rgba(0,102,180,.28), transparent 60%),
+                #020611;
+              z-index: -1;
+            }
+
+            .av-intro-loading-mark {
+              font-size: clamp(40px, 8vw, 90px);
+              font-weight: 950;
+              letter-spacing: -.08em;
+              color: #a2efff;
+              text-shadow: 0 0 40px rgba(0,195,255,.5);
+            }
+
+            .av-intro-loading-text {
+              color: rgba(210,245,255,.65);
+              font-size: 10px;
+              font-weight: 800;
+              letter-spacing: .35em;
+              text-transform: uppercase;
+            }
+
+            .av-intro-spinner {
+              width: 26px;
+              height: 26px;
+              border: 2px solid rgba(100,220,255,.2);
+              border-top-color: #6beaff;
+              border-radius: 50%;
+              animation: av-spin .8s linear infinite;
+            }
+
+            @keyframes av-spin {
+              to { transform: rotate(360deg); }
+            }
+
+            .av-intro-sound-notice {
+              position: absolute;
+              left: clamp(18px, 4vw, 55px);
+              bottom: clamp(25px, 5vh, 55px);
+              max-width: min(390px, 65vw);
+              color: rgba(224,245,255,.65);
+              font-size: 11px;
+              line-height: 1.6;
+              z-index: 5;
+            }
+
+            @media (max-width: 640px) {
+              .av-intro-video {
+                object-position: 60% center;
+              }
+
+              .av-intro-overlay {
+                background:
+                  linear-gradient(0deg, rgba(2,6,17,.92) 0%, rgba(2,6,17,.3) 55%, rgba(2,6,17,.4) 100%),
+                  linear-gradient(90deg, rgba(2,6,17,.3), transparent);
+              }
+
+              .av-intro-content {
+                justify-content: flex-end;
+                padding: 28px 22px 145px;
+              }
+
+              .av-intro-eyebrow {
+                font-size: 9px;
+                letter-spacing: .22em;
+                margin-bottom: 15px;
+              }
+
+              .av-intro-title {
+                font-size: clamp(45px, 14vw, 76px);
+              }
+
+              .av-intro-subtitle {
+                max-width: 260px;
+                font-size: 10px;
+                line-height: 1.7;
+                letter-spacing: .1em;
+              }
+
+              .av-intro-controls {
+                left: 20px;
+                right: 20px;
+                bottom: 32px;
+                justify-content: flex-end;
+                gap: 8px;
+              }
+
+              .av-intro-button {
+                min-height: 43px;
+                padding: 0 13px;
+                font-size: 10px;
+              }
+
+              .av-intro-sound-notice {
+                left: 22px;
+                right: 22px;
+                bottom: 88px;
+                max-width: unset;
+                font-size: 10px;
+              }
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+              .av-intro-glow,
+              .av-intro-dot,
+              .av-intro-spinner {
+                animation: none;
+              }
+
+              .av-intro-video,
+              .av-intro-button {
+                transition: none;
+              }
+            }
+          `}</style>
+
+          <div className="av-intro-loading">
+            <div className="av-intro-loading-mark">AV</div>
+            <div className="av-intro-spinner" />
+            <div className="av-intro-loading-text">
+              Preparing your anime universe
+            </div>
+          </div>
+
+          <video
+            ref={videoRef}
+            className={`av-intro-video ${videoReady ? 'ready' : ''}`}
+            src={INTRO_VIDEO}
+            autoPlay
+            playsInline
+            preload="auto"
+            muted={muted}
+            onLoadedData={handleLoadedData}
+            onTimeUpdate={handleTimeUpdate}
+            onEnded={handleVideoEnded}
+            onError={handleVideoError}
+          />
+
+          <div className="av-intro-overlay" />
+          <div className="av-intro-glow" />
+
+          <motion.div
+            className="av-intro-content"
+            initial={{ opacity: 0, y: 25 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 1, delay: 0.3 }}
           >
-            <button
-              type="button"
-              onClick={onEnter}
-              disabled={!imageLoaded}
-              className="group flex min-w-[220px] items-center justify-center gap-5 rounded-full border border-purple-300/70 bg-gradient-to-r from-purple-800 to-purple-600 px-9 py-4 text-xs font-black tracking-[3px] shadow-[0_0_30px_rgba(147,51,234,0.45)] transition-all duration-300 hover:-translate-y-1 hover:scale-105 hover:shadow-[0_0_55px_rgba(168,85,247,0.8)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              GET STARTED
+            <div className="av-intro-eyebrow">
+              <span className="av-intro-dot" />
+              Your anime universe
+            </div>
 
-              <span className="text-xl transition-transform duration-300 group-hover:translate-x-2">
-                →
-              </span>
+            <h1 className="av-intro-title">
+              Anime
+              <span>Vault</span>
+            </h1>
+
+            <p className="av-intro-subtitle">
+              Enter a world beyond imagination
+            </p>
+          </motion.div>
+
+          {videoLoading && !videoFailed && (
+            <div className="av-intro-sound-notice">
+              Loading cinematic intro...
+            </div>
+          )}
+
+          {videoFailed && (
+            <div className="av-intro-sound-notice">
+              Intro video couldn't load. You can still enter Anime Vault.
+            </div>
+          )}
+
+          {soundBlocked && !muted && (
+            <div className="av-intro-sound-notice">
+              Your browser may require a tap before playing audio.
+              Select Play Intro to start with sound.
+            </div>
+          )}
+
+          <div className="av-intro-controls">
+            {soundBlocked && (
+              <button
+                className="av-intro-button"
+                onClick={startVideo}
+                type="button"
+              >
+                <Play size={15} />
+                Play Intro
+              </button>
+            )}
+
+            <button
+              className="av-intro-button"
+              onClick={toggleMute}
+              type="button"
+              aria-label={muted ? 'Enable sound' : 'Mute sound'}
+            >
+              {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              {muted ? 'Muted' : 'Sound On'}
+            </button>
+
+            <button
+              className="av-intro-button primary"
+              onClick={finishIntro}
+              type="button"
+            >
+              Skip Intro
+              <SkipForward size={16} />
             </button>
           </div>
-        )}
 
-        {autoEnter && imageLoaded && (
-          <div className="mt-9 flex items-center gap-3 text-xs tracking-[3px] text-purple-200">
-            <div className="h-4 w-4 animate-spin rounded-full border-2 border-purple-400/20 border-t-purple-300" />
-
-            PREPARING YOUR VAULT
+          <div className="av-intro-progress">
+            <div
+              className="av-intro-progress-fill"
+              style={{ width: `${progress}%` }}
+            />
           </div>
-        )}
-
-        <div className="mt-10 flex items-center gap-3 text-[8px] font-semibold tracking-[3px] text-purple-200/60 sm:text-[9px] sm:tracking-[5px]">
-          <span>DISCOVER</span>
-
-          <span className="h-1 w-1 rounded-full bg-purple-400" />
-
-          <span>EXPLORE</span>
-
-          <span className="h-1 w-1 rounded-full bg-purple-400" />
-
-          <span>EXPERIENCE</span>
-        </div>
-      </div>
-
-      <div className="absolute left-6 top-6 z-20 flex items-center gap-2 sm:left-10 sm:top-8">
-        {!imageError ? (
-          <img
-            src={logo}
-            alt="Anime Vault Logo"
-            onError={handleImageError}
-            className="h-10 w-10 rounded-lg object-contain"
-          />
-        ) : (
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-purple-400/30 bg-purple-600/20 text-sm font-black text-purple-300">
-            AV
-          </div>
-        )}
-
-        <span className="text-xs font-black tracking-[3px] text-white">
-          ANIME VAULT
-        </span>
-      </div>
-
-      <style>
-        {`
-          @keyframes introZoom {
-            from {
-              transform: scale(1);
-            }
-
-            to {
-              transform: scale(1.08);
-            }
-          }
-        `}
-      </style>
-    </main>
+        </motion.div>
+      )}
+    </AnimatePresence>
   )
 }

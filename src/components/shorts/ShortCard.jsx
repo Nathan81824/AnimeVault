@@ -1,5 +1,4 @@
-
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Play,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react'
 
 const VIEW_THRESHOLD = 3000
+const CAPTION_COLLAPSE_LENGTH = 90
 
 function getYouTubeVideoId(value) {
   if (!value) return null
@@ -85,11 +85,549 @@ function getProfile(item) {
     : possibleProfile
 }
 
-export default function ShortCard({
+/* ------------------------------------------------------------------ */
+/* Styles                                                              */
+/* Injected once (not once per card) and driven by the theme variables */
+/* ------------------------------------------------------------------ */
+
+const STYLE_ID = 'anime-vault-short-card-styles'
+
+const cardStyles = `
+.sc-root {
+  position: relative;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  color: var(--theme-text, #fff);
+}
+
+.sc-root *,
+.sc-root *::before,
+.sc-root *::after { box-sizing: border-box; }
+
+.sc-frame {
+  --sc-ratio: 0.5625;
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 24px;
+  background: #000;
+  width: min(100%, calc(var(--shorts-frame-max, 78vh) * var(--sc-ratio)));
+  aspect-ratio: var(--sc-ratio);
+  min-height: min(300px, 55vh);
+  max-height: var(--shorts-frame-max, 78vh);
+  border: 1px solid var(--theme-border, rgba(255,255,255,.1));
+  box-shadow: 0 24px 60px -28px rgba(0,0,0,.85);
+  transition: border-color .35s ease, box-shadow .35s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sc-root.is-active .sc-frame {
+  border-color: color-mix(in srgb, var(--theme-primary, #ff6a00) 45%, transparent);
+  box-shadow:
+    0 30px 80px -30px rgba(0,0,0,.9),
+    0 0 56px -14px var(--theme-glow, rgba(255,106,0,.25));
+}
+
+.sc-poster,
+.sc-video,
+.sc-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.sc-poster { object-fit: cover; z-index: 1; filter: saturate(1.05); }
+.sc-video { z-index: 2; object-fit: contain; background: transparent; cursor: pointer; }
+.sc-iframe { z-index: 2; pointer-events: none; background: #000; }
+
+.sc-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--theme-primary, #ff6a00) 16%, transparent), transparent 62%),
+    var(--theme-surface, #151515);
+}
+
+.sc-shimmer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    110deg,
+    transparent 30%,
+    rgba(255,255,255,.07) 50%,
+    transparent 70%
+  );
+  background-size: 220% 100%;
+  animation: sc-shimmer 1.4s linear infinite;
+}
+
+@keyframes sc-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+
+.sc-buffering {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 5;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(0,0,0,.55);
+  color: var(--theme-accent, #ffb36b);
+  pointer-events: none;
+}
+
+.sc-spin { animation: sc-spin .9s linear infinite; }
+@keyframes sc-spin { to { transform: rotate(360deg); } }
+
+.sc-scrim-top,
+.sc-scrim-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.sc-scrim-top {
+  top: 0;
+  height: 96px;
+  background: linear-gradient(to bottom, rgba(0,0,0,.55), transparent);
+}
+
+.sc-info {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  padding: 90px 16px 18px;
+  background: linear-gradient(to top, rgba(0,0,0,.92) 0%, rgba(0,0,0,.62) 48%, transparent 100%);
+  pointer-events: none;
+}
+
+.sc-frame--compact .sc-info { padding-right: 78px; }
+
+.sc-info > * { pointer-events: auto; }
+
+.sc-creator {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+
+.sc-creator-names { min-width: 0; }
+
+.sc-display-name {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.sc-handle {
+  margin: 1px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--theme-accent, #ffb36b);
+}
+
+.sc-title {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 1.35;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 8px rgba(0,0,0,.5);
+}
+
+.sc-caption {
+  margin: 6px 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(255,255,255,.84);
+}
+
+.sc-caption.is-expanded {
+  display: block;
+  max-height: 32vh;
+  overflow-y: auto;
+}
+
+.sc-more {
+  margin: 4px 0 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--theme-accent, #ffb36b);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sc-message {
+  margin: 8px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--theme-accent, #ffb36b);
+}
+
+.sc-avatar {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--theme-primary, #ff6a00) 60%, transparent);
+  background: var(--theme-surface-elevated, #1d1d1f);
+  color: var(--theme-accent, #ffb36b);
+}
+
+.sc-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+.sc-avatar-link { border-radius: 999px; display: inline-flex; flex: 0 0 auto; }
+
+.sc-chip {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 7;
+  max-width: calc(100% - 78px);
+  padding: 7px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.14);
+  background: rgba(0,0,0,.5);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .01em;
+  pointer-events: none;
+}
+
+.sc-icon-btn {
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255,255,255,.14);
+  color: #fff;
+  cursor: pointer;
+  transition: transform .18s ease, background-color .18s ease, border-color .18s ease, color .18s ease, opacity .18s ease;
+}
+
+.sc-icon-btn:hover:not(:disabled) { border-color: var(--theme-primary, #ff6a00); }
+.sc-icon-btn:active:not(:disabled) { transform: scale(.94); }
+.sc-icon-btn:disabled { cursor: not-allowed; opacity: .35; }
+
+.sc-mute {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 8;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: rgba(0,0,0,.5);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.sc-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 7;
+  width: 68px;
+  height: 68px;
+  margin: -34px 0 0 -34px;
+  border-radius: 999px;
+  background: rgba(0,0,0,.55);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  opacity: 0;
+  transform: scale(.88);
+  pointer-events: none;
+}
+
+.sc-play.is-visible {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+.sc-play:focus-visible { opacity: 1; transform: scale(1); }
+
+.sc-play:hover:not(:disabled) {
+  background: var(--theme-primary, #ff6a00);
+  color: var(--theme-text-on-primary, #18181b);
+}
+
+.sc-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9;
+  height: 3px;
+  background: rgba(255,255,255,.14);
+  pointer-events: none;
+}
+
+.sc-progress-bar {
+  width: 100%;
+  height: 100%;
+  background: var(--theme-primary, #ff6a00);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform .25s linear;
+}
+
+.sc-error {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  color: var(--theme-text, #fff);
+}
+
+.sc-error svg { color: var(--theme-accent, #ffb36b); }
+.sc-error p { margin: 0; font-size: 14px; color: var(--theme-text-muted, #a1a1aa); }
+
+.sc-error a {
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--theme-primary, #ff6a00);
+  color: var(--theme-text-on-primary, #18181b);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.sc-heart {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: #ff5c8a;
+  filter: drop-shadow(0 8px 24px rgba(0,0,0,.5));
+}
+
+.sc-heart svg { animation: sc-heart-pop .65s ease-out both; }
+
+@keyframes sc-heart-pop {
+  0% { opacity: 0; transform: scale(.4); }
+  30% { opacity: 1; transform: scale(1.15); }
+  100% { opacity: 0; transform: scale(1.4); }
+}
+
+/* Action rails */
+.sc-rail {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.sc-rail-name {
+  max-width: 76px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--theme-accent, #ffb36b);
+}
+
+.sc-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--theme-text, #fff);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sc-action:disabled { cursor: default; }
+
+.sc-action--static { cursor: default; }
+
+.sc-action-icon {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--theme-border, rgba(255,255,255,.1));
+  background: var(--theme-surface-elevated, #1d1d1f);
+  transition: transform .18s ease, border-color .18s ease, background-color .18s ease, color .18s ease;
+}
+
+.sc-action:hover:not(:disabled) .sc-action-icon {
+  transform: translateY(-2px);
+  border-color: var(--theme-primary, #ff6a00);
+}
+
+.sc-action:active:not(:disabled) .sc-action-icon { transform: scale(.94); }
+
+.sc-action-label {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-action.is-liked { color: #ff5c8a; }
+.sc-action.is-liked .sc-action-icon {
+  border-color: rgba(255,92,138,.55);
+  background: rgba(255,92,138,.14);
+}
+
+.sc-action.is-on { color: var(--theme-accent, #ffb36b); }
+.sc-action.is-on .sc-action-icon {
+  border-color: color-mix(in srgb, var(--theme-primary, #ff6a00) 60%, transparent);
+  background: color-mix(in srgb, var(--theme-primary, #ff6a00) 16%, var(--theme-surface-elevated, #1d1d1f));
+}
+
+.sc-nav-btn {
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+  background: var(--theme-surface-elevated, #1d1d1f);
+  border-color: var(--theme-border, rgba(255,255,255,.1));
+}
+
+.sc-nav-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--theme-primary, #ff6a00) 20%, var(--theme-surface-elevated, #1d1d1f));
+}
+
+/* Compact mode: rails sit on top of the video */
+.sc-inside {
+  position: absolute;
+  right: 10px;
+  bottom: 18px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.sc-inside .sc-rail { gap: 12px; }
+
+.sc-inside .sc-action { color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+.sc-inside .sc-action.is-liked { color: #ff7ea3; }
+.sc-inside .sc-action.is-on { color: var(--theme-accent, #ffb36b); }
+
+.sc-inside .sc-action-icon,
+.sc-inside .sc-nav-btn {
+  border-color: rgba(255,255,255,.16);
+  background: rgba(0,0,0,.5);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.sc-inside .sc-rail--nav { flex-direction: column; gap: 10px; }
+
+/* Focus */
+.sc-root a:focus-visible,
+.sc-root button:focus-visible {
+  outline: 2px solid var(--theme-accent, #ffb36b);
+  outline-offset: 3px;
+}
+
+@media (max-width: 760px) {
+  .sc-rail--nav { display: none; }
+  .sc-root { gap: 12px; }
+  .sc-frame { border-radius: 20px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-shimmer, .sc-spin, .sc-heart svg { animation: none !important; }
+  .sc-progress-bar { transition: none; }
+}
+`
+
+function ensureCardStyles() {
+  if (typeof document === 'undefined') return
+
+  let element = document.getElementById(STYLE_ID)
+
+  if (!element) {
+    element = document.createElement('style')
+    element.id = STYLE_ID
+    document.head.appendChild(element)
+  }
+
+  if (element.textContent !== cardStyles) {
+    element.textContent = cardStyles
+  }
+}
+
+ensureCardStyles()
+
+/* ------------------------------------------------------------------ */
+/* Component                                                           */
+/* ------------------------------------------------------------------ */
+
+function ShortCard({
   short,
   video,
   className = '',
   isActive = false,
+  shouldLoad = true,
   isLiked = false,
   isSaved = false,
   onLike,
@@ -100,16 +638,20 @@ export default function ShortCard({
   onNext,
   onPrevious,
   onView,
+  onAutoplayBlocked,
   commentsOpen = false,
   muted = true,
   canGoPrevious = true,
+  canGoNext = true,
+  showInlineMessages = true,
 }) {
   const item = short || video || {}
   const profile = getProfile(item)
 
-  const articleRef = useRef(null)
+  const rootRef = useRef(null)
   const videoRef = useRef(null)
   const iframeRef = useRef(null)
+  const progressRef = useRef(null)
 
   const viewRecordedRef = useRef(false)
   const watchedMsRef = useRef(0)
@@ -118,12 +660,17 @@ export default function ShortCard({
 
   const heartTimerRef = useRef(null)
   const playButtonTimerRef = useRef(null)
+  const messageTimerRef = useRef(null)
   const manualPauseRef = useRef(false)
 
   const [aspectRatio, setAspectRatio] = useState(9 / 16)
   const [playing, setPlaying] = useState(false)
+  const [buffering, setBuffering] = useState(false)
+  const [mediaReady, setMediaReady] = useState(false)
   const [videoError, setVideoError] = useState(false)
   const [compactActions, setCompactActions] = useState(false)
+  const [avatarFailed, setAvatarFailed] = useState(false)
+  const [captionExpanded, setCaptionExpanded] = useState(false)
 
   const [localLiked, setLocalLiked] = useState(isLiked)
   const [localSaved, setLocalSaved] = useState(isSaved)
@@ -149,15 +696,10 @@ export default function ShortCard({
     item.url ||
     ''
 
-  const thumbnail =
-    item.thumbnail_url ||
-    item.thumbnailUrl ||
-    item.thumbnail ||
-    item.coverUrl ||
-    ''
-
   const title = item.title || item.name || 'Untitled Short'
   const shortId = item.id || item.short_id
+  const caption = typeof item.caption === 'string' ? item.caption : ''
+  const animeTitle = (item.animeTitle || item.anime_title || '').trim()
 
   const creatorId =
     item.user_id ||
@@ -198,8 +740,20 @@ export default function ShortCard({
   const youtubeId = getYouTubeVideoId(videoUrl)
   const isYouTube = Boolean(youtubeId)
 
+  const thumbnail =
+    item.thumbnail_url ||
+    item.thumbnailUrl ||
+    item.thumbnail ||
+    item.coverUrl ||
+    (youtubeId ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg` : '')
+
+  // YouTube players are only mounted for the active Short. This avoids
+  // running several iframes at once and means the URL never has to change
+  // (which would reload the player) when the active state flips.
+  const mountYouTube = isYouTube && shouldLoad && isActive
+
   const youtubeEmbedUrl = isYouTube
-    ? `https://www.youtube-nocookie.com/embed/${youtubeId}?playsinline=1&controls=0&rel=0&enablejsapi=1&autoplay=${isActive ? 1 : 0}&loop=1&playlist=${youtubeId}&origin=${encodeURIComponent(window.location.origin)}&modestbranding=1&iv_load_policy=3`
+    ? `https://www.youtube-nocookie.com/embed/${youtubeId}?playsinline=1&controls=0&rel=0&enablejsapi=1&autoplay=1&loop=1&playlist=${youtubeId}&origin=${encodeURIComponent(window.location.origin)}&modestbranding=1&iv_load_policy=3`
     : ''
 
   const stopWatchTimer = useCallback(() => {
@@ -233,7 +787,10 @@ export default function ShortCard({
         throw new Error(result.error || 'Could not record this view.')
       }
 
-      setLocalViews((count) => count + 1)
+      // The page may already have counted this view; don't count it twice.
+      if (!result?.alreadyRecorded) {
+        setLocalViews((count) => count + 1)
+      }
     } catch (error) {
       viewRecordedRef.current = false
       console.error('Could not record Short view:', error)
@@ -284,6 +841,54 @@ export default function ShortCard({
     }
   }, [playing])
 
+  const flashMessage = useCallback((message) => {
+    setActionMessage(message)
+
+    if (messageTimerRef.current) {
+      window.clearTimeout(messageTimerRef.current)
+      messageTimerRef.current = null
+    }
+
+    if (message) {
+      messageTimerRef.current = window.setTimeout(() => {
+        setActionMessage('')
+        messageTimerRef.current = null
+      }, 3500)
+    }
+  }, [])
+
+  // Starts native playback. If the browser blocks audible autoplay we fall
+  // back to muted playback (when the page can reflect that in its state).
+  const startNativePlayback = useCallback(
+    async (element) => {
+      try {
+        await element.play()
+      } catch (error) {
+        if (error?.name === 'AbortError') return
+
+        if (
+          error?.name === 'NotAllowedError' &&
+          !element.muted &&
+          onAutoplayBlocked
+        ) {
+          try {
+            element.muted = true
+            await element.play()
+            onAutoplayBlocked()
+            return
+          } catch (retryError) {
+            if (retryError?.name === 'AbortError') return
+          }
+        }
+
+        setPlaying(false)
+        stopWatchTimer()
+        console.info('Autoplay was blocked by the browser.')
+      }
+    },
+    [onAutoplayBlocked, stopWatchTimer],
+  )
+
   useEffect(() => {
     setLocalLiked(isLiked)
   }, [isLiked, shortId])
@@ -291,6 +896,10 @@ export default function ShortCard({
   useEffect(() => {
     setLocalSaved(isSaved)
   }, [isSaved, shortId])
+
+  useEffect(() => {
+    setAvatarFailed(false)
+  }, [avatar])
 
   useEffect(() => {
     setLocalLikes(
@@ -311,7 +920,7 @@ export default function ShortCard({
   ])
 
   useEffect(() => {
-    const element = articleRef.current
+    const element = rootRef.current
     if (!element) return
 
     const updateLayout = () => {
@@ -334,9 +943,16 @@ export default function ShortCard({
     setAspectRatio(9 / 16)
     setVideoError(false)
     setPlaying(false)
+    setBuffering(false)
+    setMediaReady(false)
     setShowHeart(false)
     setShowPlayButton(true)
+    setCaptionExpanded(false)
     manualPauseRef.current = false
+
+    if (progressRef.current) {
+      progressRef.current.style.transform = 'scaleX(0)'
+    }
 
     resetWatchSession()
 
@@ -348,7 +964,9 @@ export default function ShortCard({
       manualPauseRef.current = false
       resetWatchSession()
       setPlaying(false)
+      setBuffering(false)
       setShowPlayButton(true)
+      setCaptionExpanded(false)
     }
   }, [isActive, resetWatchSession])
 
@@ -356,13 +974,11 @@ export default function ShortCard({
     return () => {
       stopWatchTimer()
 
-      if (heartTimerRef.current) {
-        window.clearTimeout(heartTimerRef.current)
-      }
-
+      if (heartTimerRef.current) window.clearTimeout(heartTimerRef.current)
       if (playButtonTimerRef.current) {
         window.clearTimeout(playButtonTimerRef.current)
       }
+      if (messageTimerRef.current) window.clearTimeout(messageTimerRef.current)
     }
   }, [stopWatchTimer])
 
@@ -389,6 +1005,8 @@ export default function ShortCard({
   }, [playing, isActive])
 
   useEffect(() => {
+    if (!isYouTube) return undefined
+
     const handleMessage = (event) => {
       const iframe = iframeRef.current
 
@@ -432,6 +1050,8 @@ export default function ShortCard({
       if (state === 1) {
         if (isActive && !manualPauseRef.current) {
           setPlaying(true)
+          setBuffering(false)
+          setMediaReady(true)
           startWatchTimer()
         }
       } else if (state === 2 || state === 0 || state === -1) {
@@ -444,7 +1064,7 @@ export default function ShortCard({
 
     window.addEventListener('message', handleMessage)
     return () => window.removeEventListener('message', handleMessage)
-  }, [isActive, startWatchTimer, stopWatchTimer])
+  }, [isYouTube, isActive, startWatchTimer, stopWatchTimer])
 
   // Playback activation is separate from mute changes.
   // Changing muted will never call play() or reload the player.
@@ -454,17 +1074,14 @@ export default function ShortCard({
     if (element) {
       if (!isActive) {
         element.pause()
-      } else if (videoUrl && !isYouTube && !videoError) {
-        if (!manualPauseRef.current && element.paused) {
-          element.play().catch((error) => {
-            setPlaying(false)
-            stopWatchTimer()
-
-            if (error?.name !== 'AbortError') {
-              console.info('Autoplay was blocked by the browser.')
-            }
-          })
-        }
+      } else if (
+        videoUrl &&
+        !isYouTube &&
+        !videoError &&
+        !manualPauseRef.current &&
+        element.paused
+      ) {
+        startNativePlayback(element)
       }
     }
 
@@ -475,7 +1092,14 @@ export default function ShortCard({
         sendYouTubeCommand(iframeRef.current, 'playVideo')
       }
     }
-  }, [isActive, videoUrl, isYouTube, videoError, stopWatchTimer])
+  }, [
+    isActive,
+    shouldLoad,
+    videoUrl,
+    isYouTube,
+    videoError,
+    startNativePlayback,
+  ])
 
   // Native video mute changes do not restart playback.
   useEffect(() => {
@@ -489,7 +1113,7 @@ export default function ShortCard({
         muted ? 'mute' : 'unMute',
       )
     }
-  }, [muted, isYouTube])
+  }, [muted, isYouTube, shouldLoad])
 
   const handleMetadata = (event) => {
     const element = event.currentTarget
@@ -565,14 +1189,15 @@ export default function ShortCard({
         Math.max(0, count + (wasLiked ? 1 : -1)),
       )
 
-      setActionMessage(error.message || 'Could not update like.')
+      flashMessage(error.message || 'Could not update like.')
       console.error('Could not update Short like:', error)
     } finally {
       setLikeBusy(false)
     }
   }
 
-  const handleDoubleClick = () => {
+  const handleDoubleClick = (event) => {
+    if (event.target.closest('button, a')) return
     if (likeBusy) return
 
     setShowHeart(true)
@@ -592,7 +1217,7 @@ export default function ShortCard({
     if (!shortId || saveBusy || localSaved) return
 
     if (!onSave) {
-      setActionMessage('Save feature is not connected yet.')
+      flashMessage('Save feature is not connected yet.')
       return
     }
 
@@ -607,9 +1232,9 @@ export default function ShortCard({
       }
 
       setLocalSaved(true)
-      setActionMessage('Saved to My Vault!')
+      flashMessage('Saved to My Vault!')
     } catch (error) {
-      setActionMessage(error.message || 'Could not save this Short.')
+      flashMessage(error.message || 'Could not save this Short.')
       console.error('Could not save Short:', error)
     } finally {
       setSaveBusy(false)
@@ -619,6 +1244,7 @@ export default function ShortCard({
   const handleVideoError = () => {
     setVideoError(true)
     setPlaying(false)
+    setBuffering(false)
     setShowPlayButton(true)
     stopWatchTimer()
   }
@@ -630,11 +1256,14 @@ export default function ShortCard({
     }
 
     setPlaying(true)
+    setBuffering(false)
+    setMediaReady(true)
     startWatchTimer()
   }
 
   const handleVideoWaiting = () => {
     setPlaying(false)
+    if (isActive) setBuffering(true)
     stopWatchTimer()
   }
 
@@ -642,6 +1271,20 @@ export default function ShortCard({
     setPlaying(false)
     setShowPlayButton(true)
     stopWatchTimer()
+  }
+
+  const handleVideoCanPlay = () => {
+    setBuffering(false)
+    setMediaReady(true)
+  }
+
+  const handleTimeUpdate = (event) => {
+    const element = event.currentTarget
+
+    if (progressRef.current && element.duration > 0) {
+      progressRef.current.style.transform =
+        `scaleX(${Math.min(1, element.currentTime / element.duration)})`
+    }
   }
 
   const handleVideoEnded = () => {
@@ -659,54 +1302,44 @@ export default function ShortCard({
     })
   }
 
-  const CreatorAvatar = () => (
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-orange-500/40 bg-orange-950 text-orange-200">
-      {avatar ? (
+  /* Render helpers (plain functions, not components, so React never
+     remounts them between renders). */
+
+  const renderAvatar = () => (
+    <span className="sc-avatar">
+      {avatar && !avatarFailed ? (
         <img
           src={avatar}
-          alt={`${displayName}'s profile`}
+          alt=""
           loading="lazy"
-          onError={(event) => {
-            event.currentTarget.style.display = 'none'
-          }}
-          className="h-full w-full object-cover"
+          decoding="async"
+          onError={() => setAvatarFailed(true)}
         />
       ) : (
-        <UserRound size={18} />
+        <UserRound size={18} aria-hidden="true" />
       )}
     </span>
   )
 
-  const CreatorLink = ({ children, className = '', label }) => {
-    if (!channelLink) {
-      return <span className={className} aria-label={label}>{children}</span>
-    }
+  const renderCreatorLink = (children, label) => {
+    if (!channelLink) return <span>{children}</span>
 
     return (
-      <Link to={channelLink} aria-label={label} className={className}>
+      <Link to={channelLink} aria-label={label} className="sc-avatar-link">
         {children}
       </Link>
     )
   }
 
-  const SocialActions = ({ inside = false }) => (
-    <aside
-      className={`flex shrink-0 items-center ${
-        inside ? 'flex-col gap-3' : 'flex-col gap-4 sm:gap-5'
-      }`}
-    >
+  const renderSocialActions = (inside) => (
+    <div className="sc-rail">
       {!inside && (
         <>
-          <CreatorLink
-            label={`View ${displayName}'s channel`}
-            className="rounded-full focus:outline-none focus:ring-2 focus:ring-orange-400"
-          >
-            <CreatorAvatar />
-          </CreatorLink>
-
-          <span className="max-w-[90px] truncate text-center text-[10px] font-semibold text-orange-200">
-            {creatorLabel}
-          </span>
+          {renderCreatorLink(
+            renderAvatar(),
+            `View ${displayName}'s channel`,
+          )}
+          <span className="sc-rail-name">{creatorLabel}</span>
         </>
       )}
 
@@ -716,33 +1349,33 @@ export default function ShortCard({
         disabled={likeBusy}
         aria-label={localLiked ? 'Unlike Short' : 'Like Short'}
         aria-pressed={localLiked}
-        className={`flex flex-col items-center gap-1 transition hover:scale-105 ${
-          localLiked ? 'text-pink-400' : 'text-white hover:text-pink-300'
-        }`}
+        className={`sc-action ${localLiked ? 'is-liked' : ''}`}
       >
-        <span className="flex h-10 w-10 items-center justify-center rounded-full border border-orange-500/35 bg-neutral-950">
+        <span className="sc-action-icon">
           {likeBusy ? (
-            <LoaderCircle size={21} className="animate-spin" />
+            <LoaderCircle size={21} className="sc-spin" aria-hidden="true" />
           ) : (
-            <Heart size={22} fill={localLiked ? 'currentColor' : 'none'} />
+            <Heart
+              size={22}
+              fill={localLiked ? 'currentColor' : 'none'}
+              aria-hidden="true"
+            />
           )}
         </span>
-        <span className="text-[11px] font-semibold">{formatCount(localLikes)}</span>
+        <span className="sc-action-label">{formatCount(localLikes)}</span>
       </button>
 
       <button
         type="button"
         onClick={() => onComments?.(shortId)}
-        aria-label="Open comments"
+        aria-label={commentsOpen ? 'Close comments' : 'Open comments'}
         aria-expanded={commentsOpen}
-        className={`flex flex-col items-center gap-1 transition hover:scale-105 ${
-          commentsOpen ? 'text-orange-300' : 'text-white hover:text-orange-300'
-        }`}
+        className={`sc-action ${commentsOpen ? 'is-on' : ''}`}
       >
-        <span className="flex h-10 w-10 items-center justify-center rounded-full border border-orange-500/35 bg-neutral-950">
-          <MessageCircle size={22} />
+        <span className="sc-action-icon">
+          <MessageCircle size={22} aria-hidden="true" />
         </span>
-        <span className="text-[11px] font-semibold">
+        <span className="sc-action-label">
           {formatCount(item.comment_count ?? item.commentCount ?? 0)}
         </span>
       </button>
@@ -753,60 +1386,59 @@ export default function ShortCard({
         disabled={saveBusy || localSaved}
         aria-label={localSaved ? 'Saved to My Vault' : 'Save to My Vault'}
         aria-pressed={localSaved}
-        className={`flex flex-col items-center gap-1 transition hover:scale-105 ${
-          localSaved ? 'text-orange-300' : 'text-white hover:text-orange-300'
-        }`}
+        className={`sc-action ${localSaved ? 'is-on' : ''}`}
       >
-        <span className="flex h-10 w-10 items-center justify-center rounded-full border border-orange-500/35 bg-neutral-950">
+        <span className="sc-action-icon">
           {saveBusy ? (
-            <LoaderCircle size={21} className="animate-spin" />
+            <LoaderCircle size={21} className="sc-spin" aria-hidden="true" />
           ) : localSaved ? (
-            <BookmarkCheck size={22} />
+            <BookmarkCheck size={22} aria-hidden="true" />
           ) : (
-            <Bookmark size={22} />
+            <Bookmark size={22} aria-hidden="true" />
           )}
         </span>
-        <span className="text-[11px] font-semibold">
+        <span className="sc-action-label">
           {saveBusy ? 'Saving' : localSaved ? 'Saved' : 'Save'}
         </span>
       </button>
 
-      <div className="flex flex-col items-center gap-1 text-white">
-        <span className="flex h-10 w-10 items-center justify-center rounded-full border border-orange-500/35 bg-neutral-950">
-          <Eye size={21} />
+      <div
+        className="sc-action sc-action--static"
+        role="img"
+        aria-label={`${localViews} views`}
+      >
+        <span className="sc-action-icon">
+          <Eye size={21} aria-hidden="true" />
         </span>
-        <span className="text-[11px] font-semibold">{formatCount(localViews)}</span>
+        <span className="sc-action-label">{formatCount(localViews)}</span>
       </div>
-    </aside>
+    </div>
   )
 
-  const NavigationActions = ({ inside = false }) => (
-    <aside
-      className={`shorts-navigation-actions flex shrink-0 flex-col items-center ${
-        inside ? 'gap-3' : 'gap-4 sm:gap-5'
-      }`}
-    >
+  const renderNavActions = () => (
+    <div className="sc-rail sc-rail--nav">
       <button
         type="button"
         onClick={onPrevious}
         disabled={!canGoPrevious}
         aria-label="Previous Short"
         title="Previous Short"
-        className="flex h-10 w-10 items-center justify-center rounded-full border border-orange-500/35 bg-neutral-950 text-white transition hover:scale-105 hover:bg-orange-500/20 disabled:cursor-not-allowed disabled:opacity-30"
+        className="sc-icon-btn sc-nav-btn"
       >
-        <ChevronUp size={22} />
+        <ChevronUp size={22} aria-hidden="true" />
       </button>
 
       <button
         type="button"
         onClick={onNext}
+        disabled={!canGoNext}
         aria-label="Next Short"
         title="Next Short"
-        className="flex h-10 w-10 items-center justify-center rounded-full border border-orange-500/35 bg-neutral-950 text-white transition hover:scale-105 hover:bg-orange-500/20"
+        className="sc-icon-btn sc-nav-btn"
       >
-        <ChevronDown size={22} />
+        <ChevronDown size={22} aria-hidden="true" />
       </button>
-    </aside>
+    </div>
   )
 
   const safeRatio =
@@ -814,32 +1446,45 @@ export default function ShortCard({
       ? Math.min(Math.max(aspectRatio, 0.45), 2.2)
       : 9 / 16
 
+  const showVideoElement =
+    !isYouTube && shouldLoad && Boolean(videoUrl) && !videoError
+
+  const showPoster = Boolean(thumbnail) && !(playing && isActive)
+
   return (
     <article
-      ref={articleRef}
+      ref={rootRef}
       id={`short-${shortId}`}
       data-short-id={shortId}
-      className={`relative mx-auto flex w-full max-w-[760px] items-center justify-center gap-3 bg-transparent sm:gap-5 ${className}`}
+      aria-label={title}
+      className={`sc-root ${isActive ? 'is-active' : ''} ${className}`}
     >
       <div
         onClick={handleFrameClick}
         onDoubleClick={handleDoubleClick}
         onMouseMove={revealPlayButton}
         onTouchStart={revealPlayButton}
-        className="group relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-orange-500/35 bg-black ring-1 ring-inset ring-orange-500/10"
-        style={{
-          width: `min(100%, calc(78dvh * ${safeRatio}))`,
-          aspectRatio: String(safeRatio),
-          minHeight: 'min(300px, 55dvh)',
-          maxHeight: '78dvh',
-        }}
+        className={`sc-frame ${compactActions ? 'sc-frame--compact' : ''}`}
+        style={{ '--sc-ratio': safeRatio }}
       >
-        {!isYouTube && videoUrl && !videoError && (
+        {showPoster ? (
+          <img
+            className="sc-poster"
+            src={thumbnail}
+            alt=""
+            loading="lazy"
+            decoding="async"
+          />
+        ) : (
+          !thumbnail && <div className="sc-placeholder" aria-hidden="true" />
+        )}
+
+        {showVideoElement && (
           <video
             ref={videoRef}
             src={videoUrl}
             poster={thumbnail || undefined}
-            preload="metadata"
+            preload={isActive ? 'auto' : 'metadata'}
             playsInline
             loop
             muted={muted}
@@ -847,23 +1492,25 @@ export default function ShortCard({
             disablePictureInPicture
             controlsList="nodownload noplaybackrate noremoteplayback"
             onLoadedMetadata={handleMetadata}
+            onCanPlay={handleVideoCanPlay}
             onPlaying={handleVideoPlaying}
             onWaiting={handleVideoWaiting}
             onStalled={handleVideoWaiting}
             onPause={handleVideoPause}
             onEnded={handleVideoEnded}
+            onTimeUpdate={handleTimeUpdate}
             onError={handleVideoError}
             aria-label={title}
-            className="absolute inset-0 z-10 h-full w-full cursor-pointer object-contain"
+            className="sc-video"
           />
         )}
 
-        {isYouTube && (
+        {mountYouTube && (
           <iframe
             ref={iframeRef}
             src={youtubeEmbedUrl}
             title={title}
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full border-0 bg-black"
+            className="sc-iframe"
             allow="autoplay; encrypted-media; fullscreen"
             allowFullScreen
             onLoad={() => {
@@ -885,11 +1532,23 @@ export default function ShortCard({
           />
         )}
 
+        {isActive && !mediaReady && !videoError && videoUrl && (
+          <div className="sc-shimmer" aria-hidden="true" />
+        )}
+
+        {isActive && buffering && !videoError && (
+          <div className="sc-buffering" role="status" aria-label="Buffering">
+            <LoaderCircle size={24} className="sc-spin" aria-hidden="true" />
+          </div>
+        )}
+
         {(!videoUrl || videoError) && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 p-5 text-center">
-            <Play size={38} className="text-orange-300" />
-            <p className="text-sm text-orange-100">
-              {videoError ? 'This video could not be played.' : 'No video available.'}
+          <div className="sc-error">
+            <Play size={38} aria-hidden="true" />
+            <p>
+              {videoError
+                ? 'This video could not be played.'
+                : 'No video available.'}
             </p>
 
             {videoUrl && (
@@ -898,7 +1557,6 @@ export default function ShortCard({
                 target="_blank"
                 rel="noreferrer"
                 onClick={(event) => event.stopPropagation()}
-                className="rounded-full bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-500"
               >
                 Open video
               </a>
@@ -906,9 +1564,9 @@ export default function ShortCard({
           </div>
         )}
 
-        <div className="pointer-events-none absolute left-3 top-3 z-20 max-w-[75%] rounded-full border border-orange-400/25 bg-black/70 px-3 py-2 text-xs font-semibold text-orange-100 backdrop-blur-md">
-          Anime Vault Shorts
-        </div>
+        <div className="sc-scrim-top" aria-hidden="true" />
+
+        {animeTitle && <div className="sc-chip">{animeTitle}</div>}
 
         <button
           type="button"
@@ -918,9 +1576,13 @@ export default function ShortCard({
           }}
           aria-label={muted ? 'Unmute video' : 'Mute video'}
           aria-pressed={!muted}
-          className="absolute right-3 top-3 z-30 flex h-10 w-10 items-center justify-center rounded-full border border-orange-400/30 bg-black/75 text-white backdrop-blur-md transition hover:bg-orange-600"
+          className="sc-icon-btn sc-mute"
         >
-          {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
+          {muted ? (
+            <VolumeX size={20} aria-hidden="true" />
+          ) : (
+            <Volume2 size={20} aria-hidden="true" />
+          )}
         </button>
 
         {videoUrl && !videoError && (
@@ -932,90 +1594,102 @@ export default function ShortCard({
             }}
             aria-label={playing ? 'Pause video' : 'Play video'}
             aria-pressed={playing}
-            className={`absolute left-1/2 top-1/2 z-30 flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-orange-400/45 bg-black/75 text-white shadow-lg backdrop-blur-md transition-all duration-300 hover:scale-110 hover:bg-orange-600 ${
-              showPlayButton
-                ? 'pointer-events-auto scale-100 opacity-100'
-                : 'pointer-events-none scale-90 opacity-0'
+            className={`sc-icon-btn sc-play ${
+              showPlayButton && !buffering ? 'is-visible' : ''
             }`}
           >
             {playing ? (
-              <Pause size={27} fill="currentColor" />
+              <Pause size={28} fill="currentColor" aria-hidden="true" />
             ) : (
-              <Play size={27} fill="currentColor" className="ml-1" />
+              <Play
+                size={28}
+                fill="currentColor"
+                style={{ marginLeft: 3 }}
+                aria-hidden="true"
+              />
             )}
           </button>
         )}
 
         {compactActions && (
           <div
-            className="absolute right-2 top-16 z-30 flex items-start gap-2"
+            className="sc-inside"
             onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
           >
-            <SocialActions inside />
-            <NavigationActions inside />
+            {renderSocialActions(true)}
+            {renderNavActions()}
           </div>
         )}
 
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/65 to-transparent p-4 pb-5 pt-28"
+          className="sc-info"
           onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
         >
-          <div className="pointer-events-auto mb-3 flex min-w-0 items-center gap-2">
-            <CreatorLink
-              label={`View ${displayName}'s channel`}
-              className="shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-orange-400"
-            >
-              <CreatorAvatar />
-            </CreatorLink>
+          <div className="sc-creator">
+            {renderCreatorLink(
+              renderAvatar(),
+              `View ${displayName}'s channel`,
+            )}
 
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-white">{displayName}</p>
-              <p className="truncate text-[10px] text-orange-200">{creatorLabel}</p>
+            <div className="sc-creator-names">
+              <p className="sc-display-name">{displayName}</p>
+              <p className="sc-handle">{creatorLabel}</p>
             </div>
           </div>
 
-          <h3 className="line-clamp-2 text-sm font-bold text-white sm:text-base">
-            {title}
-          </h3>
+          <h3 className="sc-title">{title}</h3>
 
-          {item.caption && (
-            <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-white/85 sm:text-sm">
-              {item.caption}
-            </p>
+          {caption && (
+            <>
+              <p
+                className={`sc-caption ${captionExpanded ? 'is-expanded' : ''}`}
+              >
+                {caption}
+              </p>
+
+              {caption.length > CAPTION_COLLAPSE_LENGTH && (
+                <button
+                  type="button"
+                  className="sc-more"
+                  aria-expanded={captionExpanded}
+                  onClick={() => setCaptionExpanded((open) => !open)}
+                >
+                  {captionExpanded ? 'Show less' : 'Show more'}
+                </button>
+              )}
+            </>
           )}
 
-          {actionMessage && (
-            <p className="mt-2 text-[10px] font-medium text-orange-200">
+          {showInlineMessages && actionMessage && (
+            <p className="sc-message" role="status">
               {actionMessage}
             </p>
           )}
         </div>
 
+        {!isYouTube && (
+          <div className="sc-progress" aria-hidden="true">
+            <div ref={progressRef} className="sc-progress-bar" />
+          </div>
+        )}
+
         {showHeart && (
-          <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
-            <Heart
-              size={80}
-              fill="currentColor"
-              className="animate-ping text-pink-500 drop-shadow-xl"
-            />
+          <div className="sc-heart" aria-hidden="true">
+            <Heart size={88} fill="currentColor" />
           </div>
         )}
       </div>
 
       {!compactActions && (
         <>
-          <SocialActions />
-          <NavigationActions />
+          {renderSocialActions(false)}
+          {renderNavActions()}
         </>
       )}
-
-      <style>{`
-        @media (max-width: 760px) {
-          .shorts-navigation-actions {
-            display: none !important;
-          }
-        }
-      `}</style>
     </article>
   )
 }
+
+export default memo(ShortCard)
