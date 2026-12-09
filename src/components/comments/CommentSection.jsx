@@ -120,11 +120,18 @@ export default function CommentSection({ shortId, onClose }) {
     setError('')
     setSuccessMessage('')
 
+    console.log('[CommentSection] Submitting comment', {
+      shortId,
+      userId,
+    })
+
     try {
       const newComment = await socialService.addComment(
         shortId,
         content,
       )
+
+      console.log('[CommentSection] Comment service returned', newComment)
 
       if (!mountedRef.current) return
 
@@ -132,7 +139,7 @@ export default function CommentSection({ shortId, onClose }) {
       setText('')
       setSuccessMessage('Comment posted.')
     } catch (err) {
-      console.error('Could not submit comment:', err)
+      console.error('[CommentSection] Could not submit comment:', err)
 
       if (mountedRef.current) {
         setError(

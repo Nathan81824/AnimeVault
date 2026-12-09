@@ -1,21 +1,22 @@
 
 @import "tailwindcss";
+@import "./features/theme/theme.css";
 
 @theme {
-  --color-vault-bg: #080808;
-  --color-vault-surface: #111111;
-  --color-vault-card: #191919;
-  --color-vault-purple: #ff8a00;
-  --color-vault-accent: #ffb703;
-  --color-vault-text: #ffffff;
-  --color-vault-muted: #999999;
-  --color-vault-border: rgb(255 255 255 / 8%);
+  --color-vault-bg: var(--theme-background, #09090b);
+  --color-vault-surface: var(--theme-surface, #151515);
+  --color-vault-card: var(--theme-surface-elevated, #1d1d1f);
+  --color-vault-purple: var(--theme-primary, #ff6a00);
+  --color-vault-accent: var(--theme-accent, #ffb36b);
+  --color-vault-text: var(--theme-text-on-background, #ffffff);
+  --color-vault-muted: var(--theme-text-muted, #a1a1aa);
+  --color-vault-border: var(--theme-border, #303030);
 }
 
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #ffffff;
-  background: #080808;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
+
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -23,16 +24,71 @@
   font-optical-sizing: auto;
   font-weight: 400;
 
-  --vault-orange: #ff8a00;
-  --vault-orange-light: #ffb703;
-  --vault-bg: #080808;
-  --vault-surface: #111111;
-  --vault-card: #191919;
-  --vault-muted: #999999;
-  --vault-border: rgb(255 255 255 / 8%);
+  --vault-brand: #ff6a00;
+  --vault-brand-muted: #ff8c42;
+
+  --vault-orange: var(--vault-brand);
+  --vault-orange-light: var(--vault-brand-muted);
+
+  --vault-bg: var(--theme-background, #09090b);
+  --vault-surface: var(--theme-surface, #151515);
+  --vault-card: var(--theme-surface-elevated, #1d1d1f);
+  --vault-muted: var(--theme-text-muted, #a1a1aa);
+  --vault-border: var(--theme-border, #303030);
+
+  --vault-text-background: var(
+    --theme-text-on-background,
+    var(--theme-text,
+    #ffffff)
+  );
+
+  --vault-text-surface: var(
+    --theme-text-on-surface,
+    var(--theme-text,
+    #ffffff)
+  );
+
+  --vault-text-elevated: var(
+    --theme-text-on-elevated,
+    var(--theme-text,
+    #ffffff)
+  );
+
+  --vault-text-primary: var(
+    --theme-text-on-primary,
+    #ffffff
+  );
+
+  --vault-text-secondary: var(
+    --theme-text-on-secondary,
+    #ffffff
+  );
+
+  --vault-text-accent: var(
+    --theme-text-on-accent,
+    #09090b
+  );
+
+  --av-seasonal-primary: var(--theme-primary, #ff6a00);
+  --av-seasonal-secondary: var(--theme-secondary, #ff8c42);
+  --av-seasonal-accent: var(--theme-accent, #ffb36b);
+
+  --av-seasonal-background: #09090b;
+  --av-seasonal-surface: #151515;
+  --av-seasonal-text: var(--vault-text-background);
+
+  --theme-background: #09090b;
+  --theme-surface: #151515;
+  --theme-surface-elevated: #1d1d1f;
+
+  color: var(--vault-text-background);
+  background-color: #09090b;
+  color-scheme: dark;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -40,9 +96,11 @@ html {
   min-width: 320px;
   min-height: 100%;
   scroll-behavior: auto;
-  background: #080808;
+  background-color: var(--theme-background, #09090b);
+  color: var(--vault-text-background);
   scrollbar-width: thin;
-  scrollbar-color: #ff8a00 #111111;
+  scrollbar-color: var(--theme-primary, #ff6a00)
+    var(--theme-surface, #151515);
 }
 
 body {
@@ -50,13 +108,19 @@ body {
   min-height: 100vh;
   margin: 0;
   overflow-x: hidden;
-  background: #080808;
-  color: #ffffff;
+  background-color: var(--theme-background, #09090b);
+  color: var(--vault-text-background);
+
+  transition:
+    background-color var(--theme-transition-speed, 400ms) ease,
+    color var(--theme-transition-speed, 400ms) ease;
 }
 
 #root {
   min-height: 100vh;
   width: 100%;
+  background-color: var(--theme-background, #09090b);
+  color: var(--vault-text-background);
 }
 
 body,
@@ -77,6 +141,7 @@ select {
 
 button {
   cursor: pointer;
+  border: none;
 }
 
 button:disabled {
@@ -109,21 +174,21 @@ select {
 input,
 textarea,
 select {
-  background: transparent;
+  background-color: transparent;
 }
 
 input::placeholder,
 textarea::placeholder {
-  color: #777777;
-}
-
-button {
-  border: none;
+  color: var(--theme-text-muted, #a1a1aa);
 }
 
 ::selection {
-  color: #ffffff;
-  background: rgb(255 138 0 / 40%);
+  color: var(--vault-text-primary);
+  background-color: color-mix(
+    in srgb,
+    var(--theme-primary, #ff6a00) 40%,
+    transparent
+  );
 }
 
 button:focus-visible,
@@ -131,11 +196,35 @@ a:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid #ff8a00;
+  outline: 2px solid var(--theme-primary, #ff6a00);
   outline-offset: 3px;
 }
 
-/* Lenis smooth scrolling */
+/* Permanent Anime Vault branding */
+
+.theme-brand-text,
+.vault-brand-text {
+  color: var(--theme-text-brand, var(--vault-brand));
+}
+
+.theme-brand-muted-text,
+.vault-brand-muted-text {
+  color: var(--theme-text-brand-muted, var(--vault-brand-muted));
+}
+
+.theme-brand-gradient-text,
+.vault-brand-gradient-text {
+  background: linear-gradient(
+    135deg,
+    var(--vault-brand),
+    var(--vault-brand-muted)
+  );
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* Lenis */
 
 html.lenis,
 html.lenis body {
@@ -158,7 +247,7 @@ html.lenis body {
   pointer-events: none;
 }
 
-/* Scrollbar */
+/* Scrollbars */
 
 ::-webkit-scrollbar {
   width: 8px;
@@ -166,60 +255,117 @@ html.lenis body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0b0b;
+  background: var(--theme-surface, #151515);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #333333;
+  background: color-mix(
+    in srgb,
+    var(--theme-text-muted, #a1a1aa) 35%,
+    var(--theme-surface, #151515)
+  );
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #ff8a00;
+  background: var(--theme-primary, #ff6a00);
 }
 
-/* AnimeVault theme utilities */
+/* Seasonal gradients */
 
 .vault-gradient {
-  background: linear-gradient(135deg, #ff8a00, #ffb703);
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary, #ff6a00),
+    var(--theme-accent, #ffb36b)
+  );
+  color: var(--vault-text-primary);
 }
 
 .vault-gradient-text {
-  background: linear-gradient(135deg, #ff8a00, #ffb703);
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary, #ff6a00),
+    var(--theme-secondary, #ff8c42),
+    var(--theme-accent, #ffb36b)
+  );
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
 }
 
 .vault-glow {
-  box-shadow: 0 0 30px rgb(255 138 0 / 18%);
+  box-shadow: 0 0 30px color-mix(
+    in srgb,
+    var(--theme-primary, #ff6a00) 18%,
+    transparent
+  );
 }
 
+/* Theme-aware cards */
+
 .vault-card {
-  border: 1px solid rgb(255 255 255 / 8%);
+  border: 1px solid var(--theme-border, #303030);
   border-radius: 16px;
-  background: #111111;
+  background-color: var(--theme-surface, #151515);
+  color: var(--vault-text-surface);
+
   transition:
     border-color 200ms ease,
     transform 200ms ease,
-    background 200ms ease;
+    background-color var(--theme-transition-speed, 400ms) ease,
+    color var(--theme-transition-speed, 400ms) ease;
 }
 
 .vault-card:hover {
   transform: translateY(-3px);
-  border-color: rgb(255 138 0 / 45%);
-  background: #191919;
+  border-color: color-mix(
+    in srgb,
+    var(--theme-primary, #ff6a00) 45%,
+    transparent
+  );
+  background-color: var(--theme-surface-elevated, #1d1d1f);
+  color: var(--vault-text-elevated);
+}
+
+.vault-card-elevated {
+  background-color: var(--theme-surface-elevated, #1d1d1f);
+  color: var(--vault-text-elevated);
 }
 
 .vault-text-muted {
-  color: #999999;
+  color: var(--theme-text-muted, #a1a1aa);
+}
+
+.vault-text-background {
+  color: var(--vault-text-background);
+}
+
+.vault-text-surface {
+  color: var(--vault-text-surface);
+}
+
+.vault-text-elevated {
+  color: var(--vault-text-elevated);
+}
+
+.vault-text-primary {
+  color: var(--vault-text-primary);
+}
+
+.vault-text-secondary {
+  color: var(--vault-text-secondary);
+}
+
+.vault-text-accent {
+  color: var(--vault-text-accent);
 }
 
 .vault-border {
-  border: 1px solid rgb(255 255 255 / 8%);
+  border: 1px solid var(--theme-border, #303030);
 }
 
-/* Orange button */
+/* Theme-aware buttons */
 
 .vault-button {
   display: inline-flex;
@@ -228,24 +374,66 @@ html.lenis body {
   gap: 8px;
   padding: 11px 20px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #ff8a00, #ffb703);
-  color: #111111;
+
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary, #ff6a00),
+    var(--theme-secondary, #ff8c42)
+  );
+
+  color: var(--vault-text-primary);
   font-weight: 800;
+
   transition:
     transform 200ms ease,
-    box-shadow 200ms ease;
+    box-shadow 200ms ease,
+    background var(--theme-transition-speed, 400ms) ease,
+    color var(--theme-transition-speed, 400ms) ease;
 }
 
 .vault-button:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 25px rgb(255 138 0 / 20%);
+  box-shadow: 0 8px 25px color-mix(
+    in srgb,
+    var(--theme-primary, #ff6a00) 20%,
+    transparent
+  );
+}
+
+.vault-button:active {
+  transform: scale(0.98);
+}
+
+.vault-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.vault-button-secondary {
+  background-color: var(--theme-secondary, #ff8c42);
+  color: var(--vault-text-secondary);
+}
+
+.vault-button-accent {
+  background-color: var(--theme-accent, #ffb36b);
+  color: var(--vault-text-accent);
 }
 
 /* Glass effect */
 
 .vault-glass {
-  border: 1px solid rgb(255 255 255 / 8%);
-  background: rgb(20 20 20 / 75%);
+  border: 1px solid var(--theme-border, #303030);
+
+  background-color: color-mix(
+    in srgb,
+    var(--theme-surface, #151515) 75%,
+    transparent
+  );
+
+  color: var(--vault-text-surface);
+
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
 }
@@ -273,8 +461,14 @@ html.lenis body {
 .vault-spinner {
   width: 35px;
   height: 35px;
-  border: 3px solid rgb(255 138 0 / 20%);
-  border-top-color: #ff8a00;
+
+  border: 3px solid color-mix(
+    in srgb,
+    var(--theme-primary, #ff6a00) 20%,
+    transparent
+  );
+
+  border-top-color: var(--theme-primary, #ff6a00);
   border-radius: 50%;
   animation: vault-spin 800ms linear infinite;
 }
@@ -303,7 +497,7 @@ html.lenis body {
   }
 }
 
-/* Horizontal anime sections */
+/* Horizontal sections */
 
 .vault-horizontal-scroll {
   display: flex;
@@ -321,6 +515,49 @@ html.lenis body {
 .vault-horizontal-scroll > * {
   flex-shrink: 0;
   scroll-snap-align: start;
+}
+
+/* Seasonal utilities */
+
+.seasonal-primary {
+  color: var(--theme-primary, #ff6a00);
+}
+
+.seasonal-primary-bg {
+  background-color: var(--theme-primary, #ff6a00);
+  color: var(--vault-text-primary);
+}
+
+.seasonal-surface {
+  background-color: var(--theme-surface, #151515);
+  color: var(--vault-text-surface);
+}
+
+.seasonal-elevated {
+  background-color: var(--theme-surface-elevated, #1d1d1f);
+  color: var(--vault-text-elevated);
+}
+
+.seasonal-accent {
+  color: var(--theme-accent, #ffb36b);
+}
+
+.seasonal-accent-bg {
+  background-color: var(--theme-accent, #ffb36b);
+  color: var(--vault-text-accent);
+}
+
+.seasonal-background {
+  background-color: var(--theme-background, #09090b);
+  color: var(--vault-text-background);
+}
+
+.seasonal-text {
+  color: var(--vault-text-background);
+}
+
+.seasonal-border {
+  border-color: var(--theme-primary, #ff6a00);
 }
 
 /* Mobile */

@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-query'
 
 import App from './App.jsx'
+import SeasonalEffects from './components/Seasonal/SeasonalEffects.jsx'
 
 import './index.css'
 import './App.css'
@@ -36,6 +37,7 @@ createRoot(rootElement).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <HashRouter>
+        <SeasonalEffects />
         <App />
       </HashRouter>
     </QueryClientProvider>

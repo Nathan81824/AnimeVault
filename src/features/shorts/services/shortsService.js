@@ -1,5 +1,6 @@
 
 import { supabase } from '../../../lib/supabase'
+import notificationService from '../../notifications/notificationService'
 
 const SHORTS_TABLE = 'shorts'
 const SHORTS_BUCKET = 'shorts'
@@ -29,6 +30,67 @@ function requireId(id, label = 'ID') {
     throw new Error(`${label} is required.`)
   }
   return id
+}
+
+function normalizeAnime(anime) {
+  if (!anime) {
+    return {
+      anime_id: null,
+      anime_title: null,
+      anime_cover_url: null,
+    }
+  }
+
+  const animeId = Number(anime.id)
+
+  const animeTitle =
+    typeof anime.title === 'string'
+      ? anime.title
+      : anime.title?.english ||
+        anime.title?.romaji ||
+        anime.title?.native ||
+        null
+
+  const animeCover =
+    typeof anime.coverImage === 'string'
+      ? anime.coverImage
+      : anime.coverImage?.large ||
+        anime.coverImage?.medium ||
+        anime.cover_image_url ||
+        anime.coverImageUrl ||
+        null
+
+  return {
+    anime_id:
+      Number.isInteger(animeId) && animeId > 0
+        ? animeId
+        : null,
+    anime_title:
+      typeof animeTitle === 'string' && animeTitle.trim()
+        ? animeTitle.trim()
+        : null,
+    anime_cover_url:
+      typeof animeCover === 'string' && animeCover.trim()
+        ? animeCover.trim()
+        : null,
+  }
+}
+
+async function sendNotification(notification) {
+  try {
+    const result = await notificationService.createNotification(notification)
+    console.log('Notification created:', result)
+    return result
+  } catch (error) {
+    console.error('Notification creation failed:', {
+      notification,
+      message: error?.message,
+      code: error?.code,
+      details: error?.details,
+      hint: error?.hint,
+    })
+    return null
+  }
 }
 
 function validateYouTubeUrl(url) {
@@ -66,6 +128,10 @@ function normalizeShort(short) {
     publishedAt: short.published_at ?? null,
     createdAt: short.created_at ?? null,
     updatedAt: short.updated_at ?? null,
+
+    animeId: short.anime_id ?? null,
+    animeTitle: short.anime_title ?? null,
+    animeCoverUrl: short.anime_cover_url ?? null,
   }
 }
 
@@ -218,6 +284,7 @@ const shortService = {
     thumbnail = null,
     status = 'published',
     publish,
+    anime = null,
   }) {
     try {
       const client = getClient()
@@ -239,6 +306,8 @@ const shortService = {
       if (!['draft', 'published'].includes(finalStatus)) {
         throw new Error('Invalid Short status.')
       }
+
+      const animeMetadata = normalizeAnime(anime)
 
       const extension = getFileExtension(video)
       const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`
@@ -298,6 +367,8 @@ const shortService = {
           status: finalStatus,
           scheduled_at: null,
           published_at: finalStatus === 'published' ? now : null,
+
+          ...animeMetadata,
         })
         .select('*')
         .single()
@@ -325,6 +396,7 @@ const shortService = {
     videoUrl,
     status = 'published',
     publish,
+    anime = null,
   }) {
     try {
       const client = getClient()
@@ -363,6 +435,7 @@ const shortService = {
         throw new Error('Invalid Short status.')
       }
 
+      const animeMetadata = normalizeAnime(anime)
       const now = new Date().toISOString()
 
       const { data, error } = await client
@@ -376,6 +449,8 @@ const shortService = {
           status: finalStatus,
           scheduled_at: null,
           published_at: finalStatus === 'published' ? now : null,
+
+          ...animeMetadata,
         })
         .select('*')
         .single()
@@ -723,6 +798,18 @@ const shortService = {
 
       requireId(id, 'Short ID')
 
+      const { data: short, error: shortError } = await client
+        .from(SHORTS_TABLE)
+        .select('id, user_id, title')
+        .eq('id', id)
+        .maybeSingle()
+
+      if (shortError) throw shortError
+
+      if (!short) {
+        throw new Error('This Short could not be found.')
+      }
+
       const { error } = await client
         .from(LIKES_TABLE)
         .insert({
@@ -730,10 +817,30 @@ const shortService = {
           user_id: user.id,
         })
 
-      if (error && error.code !== '23505') throw error
+      if (error) {
+        if (error.code === '23505') {
+          return { success: true }
+        }
+
+        throw error
+      }
+
+      if (short.user_id !== user.id) {
+        await sendNotification({
+          recipientId: short.user_id,
+          actorId: user.id,
+          type: 'like',
+          title: 'New like on your Short',
+          body: `Someone liked your Short: ${short.title}`,
+          link: `/shorts/${id}`,
+          entityId: id,
+        })
+      }
 
       return { success: true }
     } catch (error) {
+      console.error('Like Short error:', error)
+
       return {
         success: false,
         error: getErrorMessage(error, 'Could not like Short.'),
@@ -830,6 +937,18 @@ const shortService = {
         throw new Error('Comment cannot be empty.')
       }
 
+      const { data: short, error: shortError } = await client
+        .from(SHORTS_TABLE)
+        .select('id, user_id, title')
+        .eq('id', id)
+        .maybeSingle()
+
+      if (shortError) throw shortError
+
+      if (!short) {
+        throw new Error('This Short could not be found.')
+      }
+
       const { data, error } = await client
         .from(COMMENTS_TABLE)
         .insert({
@@ -842,11 +961,25 @@ const shortService = {
 
       if (error) throw error
 
+      if (short.user_id !== user.id) {
+        await sendNotification({
+          recipientId: short.user_id,
+          actorId: user.id,
+          type: 'comment',
+          title: 'New comment on your Short',
+          body: `Someone commented: ${content.trim().slice(0, 100)}`,
+          link: `/shorts/${id}`,
+          entityId: data.id,
+        })
+      }
+
       return {
         success: true,
         comment: data,
       }
     } catch (error) {
+      console.error('Add Short comment error:', error)
+
       return {
         success: false,
         error: getErrorMessage(error, 'Could not add comment.'),
@@ -925,10 +1058,28 @@ const shortService = {
           subscriber_id: user.id,
         })
 
-      if (error && error.code !== '23505') throw error
+      if (error) {
+        if (error.code === '23505') {
+          return { success: true }
+        }
+
+        throw error
+      }
+
+      await sendNotification({
+        recipientId: creatorId,
+        actorId: user.id,
+        type: 'subscription',
+        title: 'You have a new subscriber',
+        body: 'Someone subscribed to your channel.',
+        link: `/channel/${creatorId}`,
+        entityId: creatorId,
+      })
 
       return { success: true }
     } catch (error) {
+      console.error('Subscribe to creator error:', error)
+
       return {
         success: false,
         error: getErrorMessage(error, 'Could not subscribe.'),

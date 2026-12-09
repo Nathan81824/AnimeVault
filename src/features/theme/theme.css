@@ -1,0 +1,377 @@
+
+:root {
+  color-scheme: dark;
+
+  --theme-primary: #ff6a00;
+  --theme-secondary: #ff8c42;
+  --theme-accent: #ffb36b;
+
+  --theme-background: #09090b;
+  --theme-surface: #151515;
+  --theme-surface-elevated: #1d1d1f;
+
+  --theme-text: #ffffff;
+  --theme-text-muted: #a1a1aa;
+
+  /* Permanent Anime Vault brand text colors */
+  --theme-text-brand: #ff6a00;
+  --theme-text-brand-muted: #ff8c42;
+
+  /* Contrast-aware text colors calculated by theme.js */
+  --theme-text-on-background: var(--theme-text);
+  --theme-text-on-surface: var(--theme-text);
+  --theme-text-on-elevated: var(--theme-text);
+  --theme-text-on-primary: var(--theme-text);
+  --theme-text-on-secondary: var(--theme-text);
+  --theme-text-on-accent: var(--theme-text);
+
+  --theme-border: rgba(255, 255, 255, 0.1);
+  --theme-glow: rgba(255, 106, 0, 0.25);
+
+  --theme-transition-speed: 350ms;
+}
+
+/* Global theme application */
+
+html {
+  min-height: 100%;
+  background-color: var(--theme-background);
+  color: var(--theme-text-on-background);
+  transition:
+    background-color var(--theme-transition-speed) ease,
+    color var(--theme-transition-speed) ease;
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background-color: var(--theme-background);
+  color: var(--theme-text-on-background);
+  transition:
+    background-color var(--theme-transition-speed) ease,
+    color var(--theme-transition-speed) ease;
+}
+
+#root {
+  min-height: 100vh;
+  background-color: var(--theme-background);
+  color: var(--theme-text-on-background);
+  transition:
+    background-color var(--theme-transition-speed) ease,
+    color var(--theme-transition-speed) ease;
+}
+
+/* Theme transitions */
+
+.theme-transition,
+.theme-transition *,
+.theme-transition *::before,
+.theme-transition *::after {
+  transition:
+    background-color var(--theme-transition-speed) ease,
+    border-color var(--theme-transition-speed) ease,
+    color var(--theme-transition-speed) ease,
+    box-shadow var(--theme-transition-speed) ease;
+}
+
+/* Backgrounds */
+
+.theme-bg {
+  background-color: var(--theme-background);
+  color: var(--theme-text-on-background);
+}
+
+.theme-surface {
+  background-color: var(--theme-surface);
+  color: var(--theme-text-on-surface);
+}
+
+.theme-surface-elevated {
+  background-color: var(--theme-surface-elevated);
+  color: var(--theme-text-on-elevated);
+}
+
+.theme-primary-bg {
+  background-color: var(--theme-primary);
+  color: var(--theme-text-on-primary);
+}
+
+.theme-secondary-bg {
+  background-color: var(--theme-secondary);
+  color: var(--theme-text-on-secondary);
+}
+
+.theme-accent-bg {
+  background-color: var(--theme-accent);
+  color: var(--theme-text-on-accent);
+}
+
+/* General text */
+
+.theme-text {
+  color: var(--theme-text-on-background);
+}
+
+.theme-text-muted {
+  color: var(--theme-text-muted);
+}
+
+.theme-text-surface {
+  color: var(--theme-text-on-surface);
+}
+
+.theme-text-elevated {
+  color: var(--theme-text-on-elevated);
+}
+
+.theme-text-primary {
+  color: var(--theme-text-on-primary);
+}
+
+.theme-text-secondary {
+  color: var(--theme-text-on-secondary);
+}
+
+.theme-text-accent {
+  color: var(--theme-text-on-accent);
+}
+
+/* Permanent brand text */
+
+.theme-brand-text {
+  color: var(--theme-text-brand);
+}
+
+.theme-brand-text-muted {
+  color: var(--theme-text-brand-muted);
+}
+
+/* Seasonal accent text (not brand text) */
+
+.theme-primary-text {
+  color: var(--theme-primary);
+}
+
+.theme-secondary-text {
+  color: var(--theme-secondary);
+}
+
+.theme-accent-text {
+  color: var(--theme-accent);
+}
+
+/* Borders */
+
+.theme-border {
+  border-color: var(--theme-border);
+}
+
+.theme-primary-border {
+  border-color: var(--theme-primary);
+}
+
+.theme-secondary-border {
+  border-color: var(--theme-secondary);
+}
+
+.theme-accent-border {
+  border-color: var(--theme-accent);
+}
+
+/* Buttons */
+
+.theme-button {
+  background-color: var(--theme-primary);
+  color: var(--theme-text-on-primary);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--theme-transition-speed) ease,
+    color var(--theme-transition-speed) ease,
+    box-shadow var(--theme-transition-speed) ease,
+    transform 180ms ease;
+}
+
+.theme-button:hover {
+  background-color: var(--theme-secondary);
+  color: var(--theme-text-on-secondary);
+  box-shadow: 0 0 18px var(--theme-glow);
+}
+
+.theme-button:active {
+  transform: scale(0.98);
+}
+
+.theme-button:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 3px;
+}
+
+.theme-button-secondary {
+  background-color: var(--theme-surface-elevated);
+  color: var(--theme-text-on-elevated);
+  border: 1px solid var(--theme-border);
+  cursor: pointer;
+  transition:
+    background-color var(--theme-transition-speed) ease,
+    border-color var(--theme-transition-speed) ease,
+    color var(--theme-transition-speed) ease;
+}
+
+.theme-button-secondary:hover {
+  border-color: var(--theme-primary);
+  color: var(--theme-text-on-elevated);
+}
+
+/* Cards */
+
+.theme-card {
+  background-color: var(--theme-surface);
+  color: var(--theme-text-on-surface);
+  border: 1px solid var(--theme-border);
+  transition:
+    background-color var(--theme-transition-speed) ease,
+    border-color var(--theme-transition-speed) ease,
+    color var(--theme-transition-speed) ease,
+    box-shadow var(--theme-transition-speed) ease;
+}
+
+.theme-card:hover {
+  border-color: var(--theme-primary);
+  box-shadow: 0 0 24px var(--theme-glow);
+}
+
+/* Inputs */
+
+.theme-input {
+  background-color: var(--theme-surface);
+  color: var(--theme-text-on-surface);
+  border: 1px solid var(--theme-border);
+  outline: none;
+  transition:
+    background-color var(--theme-transition-speed) ease,
+    color var(--theme-transition-speed) ease,
+    border-color var(--theme-transition-speed) ease,
+    box-shadow var(--theme-transition-speed) ease;
+}
+
+.theme-input::placeholder {
+  color: var(--theme-text-muted);
+}
+
+.theme-input:focus {
+  border-color: var(--theme-primary);
+  box-shadow: 0 0 0 3px var(--theme-glow);
+}
+
+.theme-input:focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: 2px;
+}
+
+/* Navigation */
+
+.theme-nav {
+  background-color: var(--theme-surface);
+  color: var(--theme-text-on-surface);
+  border-color: var(--theme-border);
+}
+
+.theme-nav-link {
+  color: var(--theme-text-muted);
+  transition:
+    color var(--theme-transition-speed) ease,
+    background-color var(--theme-transition-speed) ease;
+}
+
+.theme-nav-link:hover,
+.theme-nav-link.active {
+  color: var(--theme-text-brand);
+}
+
+/* Accent effects */
+
+.theme-glow {
+  box-shadow: 0 0 24px var(--theme-glow);
+}
+
+.theme-gradient {
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary),
+    var(--theme-secondary),
+    var(--theme-accent)
+  );
+  color: var(--theme-text-on-primary);
+}
+
+/* Seasonal gradient text remains seasonal */
+.theme-gradient-text {
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary),
+    var(--theme-secondary),
+    var(--theme-accent)
+  );
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* Fixed brand gradient text */
+
+.theme-brand-gradient-text {
+  background: linear-gradient(
+    135deg,
+    var(--theme-text-brand),
+    var(--theme-text-brand-muted)
+  );
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* Scrollbars */
+
+.theme-scrollbar {
+  scrollbar-color: var(--theme-primary) var(--theme-surface);
+  scrollbar-width: thin;
+}
+
+.theme-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.theme-scrollbar::-webkit-scrollbar-track {
+  background: var(--theme-surface);
+}
+
+.theme-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--theme-primary);
+  border-radius: 999px;
+}
+
+.theme-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--theme-secondary);
+}
+
+/* Selection */
+
+::selection {
+  background-color: var(--theme-primary);
+  color: var(--theme-text-on-primary);
+}
+
+/* Accessibility */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

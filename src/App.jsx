@@ -12,6 +12,7 @@ import 'lenis/dist/lenis.css'
 
 import Intro from './components/Intro'
 import VaultAIWidget from './components/anime/VaultAIWidget'
+import SeasonalClock from './components/Seasonal/SeasonalClock'
 
 import Navbar from './components/layout/Navbar'
 import Sidebar from './components/layout/Sidebar'
@@ -33,8 +34,10 @@ import AuthPage from './pages/AuthPage'
 import Settings from './pages/Settings'
 import NotFound from './pages/NotFound'
 import VaultAI from './pages/VaultAI'
+import Notifications from './pages/Notifications'
 
 import { useAuthStore } from './features/auth/authStore'
+import seasonalThemeManager from './features/seasonal/services/seasonalThemeManager'
 
 function SmoothScroll() {
   useEffect(() => {
@@ -79,6 +82,92 @@ function ScrollToTop() {
   return null
 }
 
+function SeasonalThemeInitializer() {
+  useEffect(() => {
+    let mounted = true
+    let intervalId = null
+    let updateInProgress = false
+
+    async function initializeSeasonalTheme() {
+      try {
+        const result = await seasonalThemeManager.initialize()
+
+        if (!mounted) return
+
+        if (result?.success) {
+          console.info(
+            '[Seasonal Theme] Active:',
+            result.theme?.name,
+          )
+        } else {
+          console.warn(
+            '[Seasonal Theme] Initialization failed:',
+            result?.error,
+          )
+        }
+      } catch (error) {
+        if (!mounted) return
+
+        console.error(
+          '[Seasonal Theme] Initialization error:',
+          error,
+        )
+      }
+    }
+
+    async function updateSeasonalTheme() {
+      if (!mounted || updateInProgress) return
+
+      updateInProgress = true
+
+      try {
+        const result =
+          await seasonalThemeManager.applyAutomaticTheme()
+
+        if (!mounted) return
+
+        if (result?.success) {
+          console.info(
+            '[Seasonal Theme] Updated:',
+            result.theme?.name,
+          )
+        } else if (result?.error) {
+          console.warn(
+            '[Seasonal Theme] Update skipped:',
+            result.error,
+          )
+        }
+      } catch (error) {
+        if (!mounted) return
+
+        console.error(
+          '[Seasonal Theme] Automatic update failed:',
+          error,
+        )
+      } finally {
+        updateInProgress = false
+      }
+    }
+
+    initializeSeasonalTheme()
+
+    intervalId = window.setInterval(
+      updateSeasonalTheme,
+      60 * 60 * 1000,
+    )
+
+    return () => {
+      mounted = false
+
+      if (intervalId) {
+        window.clearInterval(intervalId)
+      }
+    }
+  }, [])
+
+  return null
+}
+
 function LoadingScreen() {
   return (
     <div className="fixed inset-0 z-[9999] flex min-h-screen items-center justify-center bg-[#080808]">
@@ -104,67 +193,71 @@ function AppLayout() {
     location.pathname === '/login' ||
     location.pathname === '/signup'
 
+  const isSeasonalClockRoute =
+    location.pathname === '/system/seasonal-clock'
+
+  if (isSeasonalClockRoute) {
+    return <SeasonalClock />
+  }
+
   if (isAuthRoute) {
     return (
-      <>
-        <AuthPage />
-        <VaultAIWidget />
-      </>
+      <div className="relative min-h-screen seasonal-text">
+        <div className="relative z-10">
+          <AuthPage />
+          <VaultAIWidget />
+        </div>
+      </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-[#080808] text-white">
-      <Navbar />
+    <div className="relative min-h-screen seasonal-text">
+      <div className="relative z-10">
+        <Navbar />
 
-      <div className="flex">
-        <Sidebar />
+        <div className="flex">
+          <Sidebar />
 
-        <main className="min-h-screen min-w-0 flex-1">
-          <Routes>
-            <Route path="/" element={<Home />} />
+          <main className="min-h-screen min-w-0 flex-1">
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/explore" element={<Explore />} />
+              <Route path="/watch/:id" element={<Watch />} />
 
-            <Route path="/explore" element={<Explore />} />
+              <Route path="/shorts" element={<Shorts />} />
+              <Route path="/shorts/:shortId" element={<Shorts />} />
 
-            <Route path="/watch/:id" element={<Watch />} />
+              <Route path="/upload" element={<Upload />} />
+              <Route path="/anime/:id" element={<AnimeDetails />} />
+              <Route path="/search" element={<Search />} />
+              <Route path="/my-vault" element={<MyVault />} />
+              <Route path="/channels" element={<Channels />} />
 
-            <Route path="/shorts" element={<Shorts />} />
-            <Route path="/shorts/:shortId" element={<Shorts />} />
+              <Route path="/channel/:userId" element={<Channel />} />
 
-            <Route path="/upload" element={<Upload />} />
+              <Route path="/profile" element={<Profile />} />
+              <Route path="/profile/:userId" element={<Profile />} />
 
-            <Route path="/anime/:id" element={<AnimeDetails />} />
+              <Route
+                path="/notifications"
+                element={<Notifications />}
+              />
 
-            <Route path="/search" element={<Search />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/vault-ai" element={<VaultAI />} />
+              <Route path="/admin" element={<Home />} />
 
-            <Route path="/my-vault" element={<MyVault />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
 
-            <Route path="/channels" element={<Channels />} />
+            <Footer />
+          </main>
+        </div>
 
-            <Route path="/channel/:userId" element={<Channel />} />
-
-            <Route path="/profile" element={<Profile />} />
-            <Route path="/profile/:userId" element={<Profile />} />
-
-            <Route path="/settings" element={<Settings />} />
-
-            <Route path="/vault-ai" element={<VaultAI />} />
-
-            <Route
-              path="/admin"
-              element={<Home />}
-            />
-
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-
-          <Footer />
-        </main>
+        <MobileNav />
+        <VaultAIWidget />
       </div>
-
-      <MobileNav />
-
-      <VaultAIWidget />
     </div>
   )
 }
@@ -173,8 +266,11 @@ export default function App() {
   const [introCompleted, setIntroCompleted] = useState(false)
 
   const navigate = useNavigate()
+  const location = useLocation()
 
-  const initialized = useAuthStore((state) => state.initialized)
+  const initialized = useAuthStore(
+    (state) => state.initialized,
+  )
 
   const isAuthenticated = useAuthStore(
     (state) => state.isAuthenticated,
@@ -187,6 +283,9 @@ export default function App() {
   const initializeAuth = useAuthStore(
     (state) => state.initializeAuth,
   )
+
+  const isSeasonalClockRoute =
+    location.pathname === '/system/seasonal-clock'
 
   useEffect(() => {
     listenToAuthChanges()
@@ -205,23 +304,31 @@ export default function App() {
     return <LoadingScreen />
   }
 
-  if (!introCompleted && !isAuthenticated) {
-    return (
-      <>
-        <Intro
-          onEnter={handleIntroEnter}
-          autoEnter
-        />
-        <VaultAIWidget />
-      </>
-    )
-  }
+  const shouldShowIntro =
+    !introCompleted &&
+    !isAuthenticated &&
+    !isSeasonalClockRoute
 
   return (
     <>
-      <SmoothScroll />
-      <ScrollToTop />
-      <AppLayout />
+      <SeasonalThemeInitializer />
+
+      {shouldShowIntro ? (
+        <>
+          <Intro
+            onEnter={handleIntroEnter}
+            autoEnter
+          />
+
+          <VaultAIWidget />
+        </>
+      ) : (
+        <>
+          <SmoothScroll />
+          <ScrollToTop />
+          <AppLayout />
+        </>
+      )}
     </>
   )
 }

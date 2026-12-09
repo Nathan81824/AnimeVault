@@ -1,902 +1,511 @@
-
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
-  Search as SearchIcon,
-  X,
-  Star,
-  Clock3,
+  Tv,
   Clapperboard,
+  Users,
+  UserRound,
+  Building2,
+  Clock,
   TrendingUp,
-  Sparkles,
   ArrowRight,
-  SlidersHorizontal,
-  AlertCircle,
-  RefreshCw,
-  ChevronLeft,
-  ChevronRight,
-  SearchX,
-  Flame,
-  CalendarDays,
-  Compass,
-  Play,
-  Bookmark,
-  BookmarkCheck,
   LoaderCircle,
+  SearchX,
+  X,
 } from 'lucide-react'
-import { useAuthStore } from '../features/auth/authStore'
-import { supabase } from '../lib/supabase'
+
+import SearchStyles from '../components/search/SearchStyles'
+import SearchBox from '../components/search/SearchBox'
 import {
-  searchAnime,
-  getPopularAnime,
-  getTrendingAnime,
-} from '../lib/jikan'
+  AnimeResultCard,
+  ShortResultCard,
+  CreatorResultCard,
+  CharacterResultCard,
+  StudioResultCard,
+  CardSkeletons,
+  InlineError,
+} from '../components/search/ResultCards'
+import useSearchStore from '../features/search/searchStore'
+import useSearchResults, { SECTION_KEYS } from '../features/search/services/useSearchResults'
+import {
+  ANIME_GENRES,
+  SEARCH_TYPES,
+  SORT_OPTIONS,
+  getPopularPicks,
+  getTrendingSearches,
+  logSearch,
+} from '../features/search/services/searchService'
 
-const popularSearches = [
-  'Naruto',
-  'One Piece',
-  'Jujutsu Kaisen',
-  'Demon Slayer',
-  'Attack on Titan',
-  'Spy x Family',
-]
+const GRID_ANIME = 'grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'
 
-const sortOptions = [
-  { label: 'Relevance', value: 'relevance' },
-  { label: 'Highest rated', value: 'score' },
-  { label: 'Most popular', value: 'popularity' },
-  { label: 'Trending', value: 'trending' },
-]
-
-function getAnimeScore(anime) {
-  const score = anime?.score
-
-  if (typeof score !== 'number' || !Number.isFinite(score)) {
-    return null
-  }
-
-  return score > 10 ? score / 10 : score
+const SECTIONS = {
+  anime: {
+    title: 'Anime',
+    icon: Tv,
+    grid: GRID_ANIME,
+    aspect: 'aspect-[3/4.2]',
+    render: (item) => <AnimeResultCard key={item.id} anime={item} />,
+  },
+  shorts: {
+    title: 'Shorts',
+    icon: Clapperboard,
+    grid: GRID_ANIME,
+    aspect: 'aspect-[9/16]',
+    render: (item) => <ShortResultCard key={item.id} short={item} />,
+  },
+  creators: {
+    title: 'Creators',
+    icon: Users,
+    grid: 'grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6',
+    aspect: 'h-48',
+    render: (item) => <CreatorResultCard key={item.id} creator={item} />,
+  },
+  characters: {
+    title: 'Characters',
+    icon: UserRound,
+    grid: GRID_ANIME,
+    aspect: 'aspect-[3/4]',
+    render: (item) => <CharacterResultCard key={item.id} character={item} />,
+  },
+  studios: {
+    title: 'Studios',
+    icon: Building2,
+    grid: 'grid gap-4 sm:grid-cols-2 lg:grid-cols-4',
+    aspect: 'h-40',
+    render: (item) => <StudioResultCard key={item.id} studio={item} />,
+  },
 }
 
-function getYear(anime) {
-  if (anime.year) return anime.year
+function getSortChoices(type, genre) {
+  if (type === 'characters' || type === 'studios') return []
+  if (type === 'anime' || genre) return SORT_OPTIONS
 
-  const date = anime.startDate
-
-  if (date?.year) return date.year
-
-  if (typeof date === 'string') {
-    const match = date.match(/\d{4}/)
-    if (match) return match[0]
-  }
-
-  return null
-}
-
-function getStatus(status) {
-  const labels = {
-    FINISHED: 'Finished',
-    RELEASING: 'Airing',
-    NOT_YET_RELEASED: 'Upcoming',
-    CANCELLED: 'Cancelled',
-    HIATUS: 'On hiatus',
-  }
-
-  return labels[status] || status || null
-}
-
-function getResults(response) {
-  if (Array.isArray(response)) return response
-  if (Array.isArray(response?.results)) return response.results
-  if (Array.isArray(response?.data)) return response.data
-
-  return []
-}
-
-function getAnimeImage(anime) {
-  return (
-    anime.image ||
-    anime.coverImage?.large ||
-    anime.coverImage?.extraLarge ||
-    anime.images?.jpg?.large_image_url ||
-    anime.images?.jpg?.image_url ||
-    ''
-  )
-}
-
-function getAnimeId(anime) {
-  return anime.id || anime.mal_id || anime.anime_id
-}
-
-function AnimeResultCard({
-  anime,
-  index,
-  user,
-  isSaved,
-  isSaving,
-  onSave,
-}) {
-  const score = getAnimeScore(anime)
-  const year = getYear(anime)
-  const status = getStatus(anime.status)
-  const title =
-    anime.title ||
-    anime.titleEnglish ||
-    anime.title_english ||
-    'Untitled Anime'
-  const image = getAnimeImage(anime)
-  const animeId = getAnimeId(anime)
-
-  return (
-    <article
-      className="group overflow-hidden rounded-2xl border border-white/[0.07] bg-[#11111b] p-3 transition duration-300 hover:-translate-y-0.5 hover:border-orange-400/30 hover:bg-[#171725] hover:shadow-xl hover:shadow-orange-950/10 sm:p-4"
-      style={{ animationDelay: `${Math.min(index * 45, 350)}ms` }}
-    >
-      <div className="flex min-w-0 gap-4 sm:gap-5">
-        <Link
-          to={`/anime/${animeId}`}
-          aria-label={`View ${title}`}
-          className="relative w-24 shrink-0 self-start overflow-hidden rounded-xl bg-[#1a1a29] sm:w-32"
-        >
-          <div className="aspect-[2/3]">
-            {image ? (
-              <img
-                src={image}
-                alt={title}
-                loading="lazy"
-                className="h-full w-full object-cover transition duration-500 group-hover:scale-110"
-              />
-            ) : (
-              <div className="flex h-full items-center justify-center text-gray-600">
-                <Clapperboard size={28} />
-              </div>
-            )}
-          </div>
-
-          {score !== null && (
-            <div className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white backdrop-blur">
-              <Star size={12} fill="currentColor" className="text-amber-300" />
-              {score.toFixed(1)}
-            </div>
-          )}
-        </Link>
-
-        <div className="flex min-w-0 flex-1 flex-col py-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {anime.type && (
-              <span className="rounded-md border border-orange-400/15 bg-orange-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-orange-300">
-                {anime.type}
-              </span>
-            )}
-
-            {year && (
-              <span className="inline-flex items-center gap-1 text-xs text-gray-500">
-                <CalendarDays size={12} />
-                {year}
-              </span>
-            )}
-          </div>
-
-          <Link
-            to={`/anime/${animeId}`}
-            className="mt-2 line-clamp-2 text-base font-bold leading-snug text-white transition hover:text-orange-300 sm:text-lg"
-          >
-            {title}
-          </Link>
-
-          {anime.titleRomaji && anime.titleRomaji !== title && (
-            <p className="mt-1 line-clamp-1 text-xs text-gray-500">
-              {anime.titleRomaji}
-            </p>
-          )}
-
-          <p className="mt-2 line-clamp-3 text-xs leading-5 text-gray-400 sm:text-sm sm:leading-6">
-            {anime.synopsis ||
-              anime.description ||
-              'Discover the story, characters, and details of this anime.'}
-          </p>
-
-          <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-xs text-gray-400">
-            {anime.episodes != null && (
-              <span className="inline-flex items-center gap-1.5">
-                <Clapperboard size={14} />
-                {anime.episodes} eps
-              </span>
-            )}
-
-            {status && (
-              <span className="inline-flex items-center gap-1.5">
-                <Clock3 size={14} />
-                {status}
-              </span>
-            )}
-          </div>
-
-          {anime.genres?.length > 0 && (
-            <div className="mt-3 hidden flex-wrap gap-1.5 md:flex">
-              {anime.genres.slice(0, 3).map((genre) => (
-                <span
-                  key={typeof genre === 'string' ? genre : genre.name}
-                  className="rounded-full border border-white/[0.08] bg-white/[0.02] px-2 py-1 text-[10px] text-gray-400"
-                >
-                  {typeof genre === 'string' ? genre : genre.name}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <Link
-          to={`/anime/${animeId}`}
-          aria-label={`Open ${title}`}
-          className="hidden shrink-0 items-center text-gray-600 transition hover:text-orange-300 sm:flex"
-        >
-          <ArrowRight size={18} />
-        </Link>
-      </div>
-
-      <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
-        <span className="text-[11px] text-gray-500">
-          {user ? 'Add this anime to your vault' : 'Sign in to save this anime'}
-        </span>
-
-        <button
-          type="button"
-          onClick={() => onSave(anime)}
-          disabled={isSaving || isSaved}
-          className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition active:scale-[0.97] disabled:cursor-not-allowed ${
-            isSaved
-              ? 'border border-orange-400/20 bg-orange-500/10 text-orange-300'
-              : 'bg-orange-500 text-white hover:bg-orange-400 disabled:opacity-60'
-          }`}
-        >
-          {isSaving ? (
-            <LoaderCircle size={15} className="animate-spin" />
-          ) : isSaved ? (
-            <BookmarkCheck size={15} />
-          ) : (
-            <Bookmark size={15} />
-          )}
-          {isSaving ? 'Saving...' : isSaved ? 'Saved' : 'Save to Vault'}
-        </button>
-      </div>
-    </article>
-  )
-}
-
-function SearchSkeleton() {
-  return (
-    <div className="grid gap-4" aria-label="Loading anime results" aria-busy="true">
-      {Array.from({ length: 6 }, (_, index) => (
-        <div
-          key={index}
-          className="flex gap-4 rounded-2xl border border-white/[0.05] bg-[#11111b] p-4"
-        >
-          <div className="aspect-[2/3] w-24 shrink-0 animate-pulse rounded-xl bg-white/[0.06] sm:w-32" />
-
-          <div className="flex-1 space-y-3 py-2">
-            <div className="h-3 w-20 animate-pulse rounded bg-white/[0.06]" />
-            <div className="h-5 w-3/4 animate-pulse rounded bg-white/[0.06]" />
-            <div className="h-3 w-full animate-pulse rounded bg-white/[0.06]" />
-            <div className="h-3 w-5/6 animate-pulse rounded bg-white/[0.06]" />
-            <div className="h-3 w-24 animate-pulse rounded bg-white/[0.06]" />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
+  return SORT_OPTIONS.filter((option) => option.id !== 'rating')
 }
 
 export default function Search() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const inputRef = useRef(null)
-  const requestIdRef = useRef(0)
-  const navigate = useNavigate()
-  const user = useAuthStore((state) => state.user)
+  const [params, setParams] = useSearchParams()
 
-  const initialQuery = searchParams.get('q') || ''
-  const initialPage = Math.max(1, Number(searchParams.get('page')) || 1)
+  const q = (params.get('q') || '').trim().slice(0, 100)
+  const rawType = params.get('type')
+  const rawSort = params.get('sort')
+  const rawGenre = params.get('genre')
 
-  const [inputValue, setInputValue] = useState(initialQuery)
-  const [query, setQuery] = useState(initialQuery)
-  const [anime, setAnime] = useState([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [sort, setSort] = useState('relevance')
-  const [page, setPage] = useState(initialPage)
-  const [hasNextPage, setHasNextPage] = useState(false)
-  const [filtersOpen, setFiltersOpen] = useState(false)
+  const type = SEARCH_TYPES.some((item) => item.id === rawType) ? rawType : 'all'
+  const sort = SORT_OPTIONS.some((item) => item.id === rawSort) ? rawSort : 'relevance'
+  const genre = ANIME_GENRES.includes(rawGenre) ? rawGenre : ''
 
-  const [savedAnimeIds, setSavedAnimeIds] = useState([])
-  const [savingAnimeId, setSavingAnimeId] = useState(null)
-  const [saveMessage, setSaveMessage] = useState('')
+  const { sections, activeKeys, hasQuery, loadMore, retry } = useSearchResults({
+    q,
+    type: genre ? 'anime' : type,
+    genre,
+    sort,
+  })
 
-  const loadResults = useCallback(async (searchTerm, pageNumber, sortBy) => {
-    const requestId = ++requestIdRef.current
+  const recent = useSearchStore((state) => state.recentSearches)
+  const addRecent = useSearchStore((state) => state.addRecentSearch)
+  const removeRecent = useSearchStore((state) => state.removeRecentSearch)
+  const clearRecent = useSearchStore((state) => state.clearRecentSearches)
 
-    setLoading(true)
-    setError('')
+  const [trending, setTrending] = useState({ status: 'idle', items: [], source: 'searches' })
+  const [popular, setPopular] = useState({ status: 'idle', items: [] })
 
-    try {
-      const options = {
-        page: pageNumber,
-        perPage: 20,
-      }
+  const updateParams = useCallback(
+    (changes, { replace = false } = {}) => {
+      setParams(
+        (previous) => {
+          const next = new URLSearchParams(previous)
 
-      let response
+          Object.entries(changes).forEach(([key, value]) => {
+            if (value) next.set(key, value)
+            else next.delete(key)
+          })
 
-      if (searchTerm.trim()) {
-        response = await searchAnime(searchTerm.trim(), options)
-      } else if (sortBy === 'trending') {
-        response = await getTrendingAnime(options)
-      } else {
-        response = await getPopularAnime(options)
-      }
+          if (next.get('type') === 'all') next.delete('type')
+          if (next.get('sort') === 'relevance') next.delete('sort')
 
-      if (requestId !== requestIdRef.current) return
-
-      const results = getResults(response)
-      const pageInfo = response?.pageInfo
-
-      let sortedResults = [...results]
-
-      if (sortBy === 'score') {
-        sortedResults.sort((a, b) => {
-          return (getAnimeScore(b) || 0) - (getAnimeScore(a) || 0)
-        })
-      }
-
-      if (sortBy === 'popularity') {
-        sortedResults.sort((a, b) => {
-          return (a.popularity || 0) - (b.popularity || 0)
-        })
-      }
-
-      setAnime(sortedResults)
-      setHasNextPage(
-        typeof pageInfo?.hasNextPage === 'boolean'
-          ? pageInfo.hasNextPage
-          : results.length >= options.perPage,
+          return next
+        },
+        { replace },
       )
-    } catch (err) {
-      if (requestId !== requestIdRef.current) return
+    },
+    [setParams],
+  )
 
-      setAnime([])
-      setHasNextPage(false)
-      setError(err?.message || 'Something went wrong while searching.')
-    } finally {
-      if (requestId === requestIdRef.current) {
-        setLoading(false)
-      }
-    }
-  }, [])
+  const handleLiveChange = useCallback(
+    (value) => {
+      const next = value.trim()
 
+      if (next === q) return
+
+      updateParams({ q: next }, { replace: true })
+    },
+    [q, updateParams],
+  )
+
+  const handleSubmit = useCallback(
+    (value) => {
+      if (value.trim() !== q) updateParams({ q: value.trim() })
+    },
+    [q, updateParams],
+  )
+
+  const runSearch = (label) => {
+    addRecent(label)
+    logSearch(label)
+    updateParams({ q: label, type: '', genre: '' })
+  }
+
+  const changeType = (nextType) => {
+    updateParams({ type: nextType, genre: nextType === 'anime' ? genre : '' })
+  }
+
+  const changeGenre = (nextGenre) => {
+    updateParams({ genre: nextGenre, type: nextGenre ? 'anime' : type })
+  }
+
+  // Landing data: trending searches and popular anime (only when nothing is searched).
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const nextQuery = inputValue.trim()
+    if (hasQuery) return undefined
 
-      if (nextQuery !== query) {
-        setQuery(nextQuery)
-        setPage(1)
+    const controller = new AbortController()
 
-        const nextParams = new URLSearchParams(searchParams)
+    setTrending((previous) => ({ ...previous, status: 'loading' }))
+    setPopular((previous) => ({ ...previous, status: 'loading' }))
 
-        if (nextQuery) {
-          nextParams.set('q', nextQuery)
-        } else {
-          nextParams.delete('q')
-        }
-
-        nextParams.delete('page')
-        setSearchParams(nextParams, { replace: true })
-      }
-    }, 350)
-
-    return () => clearTimeout(timer)
-  }, [inputValue, query, searchParams, setSearchParams])
-
-  useEffect(() => {
-    loadResults(query, page, sort)
-  }, [query, page, sort, loadResults])
-
-  useEffect(() => {
-    const urlQuery = searchParams.get('q') || ''
-    const urlPage = Math.max(1, Number(searchParams.get('page')) || 1)
-
-    if (urlQuery !== query) {
-      setInputValue(urlQuery)
-      setQuery(urlQuery)
-    }
-
-    if (urlPage !== page) {
-      setPage(urlPage)
-    }
-  }, [searchParams, query, page])
-
-  useEffect(() => {
-    return () => {
-      requestIdRef.current += 1
-    }
-  }, [])
-
-  useEffect(() => {
-    let active = true
-
-    async function loadSavedAnime() {
-      if (!user?.id || !supabase) {
-        setSavedAnimeIds([])
-        return
-      }
-
-      try {
-        const { data, error: fetchError } = await supabase
-          .from('saved_anime')
-          .select('anime_id')
-          .eq('user_id', user.id)
-
-        if (fetchError) throw fetchError
-
-        if (active) {
-          setSavedAnimeIds(
-            (data || []).map((item) => String(item.anime_id)),
-          )
-        }
-      } catch (err) {
-        console.error('Could not load saved anime:', err)
-      }
-    }
-
-    loadSavedAnime()
-
-    return () => {
-      active = false
-    }
-  }, [user?.id])
-
-  async function handleSaveAnime(item) {
-    const animeId = getAnimeId(item)
-
-    if (!animeId) {
-      setSaveMessage('This anime does not have a valid ID.')
-      return
-    }
-
-    if (!user?.id) {
-      navigate('/login', {
-        state: { from: { pathname: '/search' } },
+    getTrendingSearches(controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setTrending({ status: 'success', ...result })
       })
-      return
+      .catch(() => {
+        if (!controller.signal.aborted) setTrending({ status: 'error', items: [], source: 'searches' })
+      })
+
+    getPopularPicks(controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setPopular({ status: 'success', items })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPopular({ status: 'error', items: [] })
+      })
+
+    return () => controller.abort()
+  }, [hasQuery])
+
+  useEffect(() => {
+    const previous = document.title
+    document.title = q ? `${q} – Search | Anime Vault` : 'Search | Anime Vault'
+
+    return () => {
+      document.title = previous
     }
+  }, [q])
 
-    if (savedAnimeIds.includes(String(animeId))) return
+  const visibleKeys = useMemo(
+    () =>
+      SECTION_KEYS.filter((key) => {
+        if (!activeKeys.includes(key)) return false
 
-    setSavingAnimeId(String(animeId))
-    setSaveMessage('')
+        const section = sections[key]
 
-    try {
-      const title =
-        item.title ||
-        item.titleEnglish ||
-        item.title_english ||
-        'Untitled Anime'
+        if (activeKeys.length === 1) return true
 
-      const image = getAnimeImage(item)
+        return (
+          section.status === 'loading' ||
+          section.status === 'error' ||
+          section.items.length > 0
+        )
+      }),
+    [activeKeys, sections],
+  )
 
-      const { error: saveError } = await supabase
-        .from('saved_anime')
-        .insert({
-          user_id: user.id,
-          anime_id: animeId,
-          anime_title: title,
-          anime_image: image,
-          anime_status: item.status || '',
-          anime_episodes: item.episodes ?? null,
-        })
+  const allSettled =
+    activeKeys.length > 0 &&
+    activeKeys.every((key) => ['success', 'error'].includes(sections[key].status))
 
-      if (saveError) {
-        if (saveError.code === '23505') {
-          setSavedAnimeIds((current) => [
-            ...current,
-            String(animeId),
-          ])
-          return
-        }
+  const totalItems = activeKeys.reduce((sum, key) => sum + sections[key].items.length, 0)
+  const anyError = activeKeys.some((key) => sections[key].status === 'error')
+  const noResults = allSettled && totalItems === 0 && !anyError
 
-        throw saveError
-      }
+  const sortChoices = getSortChoices(genre ? 'anime' : type, genre)
+  const activeType = genre ? 'anime' : type
 
-      setSavedAnimeIds((current) => [
-        ...current,
-        String(animeId),
-      ])
-      setSaveMessage(`${title} was added to My Vault.`)
-    } catch (err) {
-      console.error('Save anime error:', err)
-      setSaveMessage(
-        err?.message || 'Could not save this anime. Please try again.',
-      )
-    } finally {
-      setSavingAnimeId(null)
-    }
-  }
-
-  function updateUrl(nextQuery, nextPage = 1) {
-    const nextParams = new URLSearchParams(searchParams)
-
-    if (nextQuery.trim()) {
-      nextParams.set('q', nextQuery.trim())
-    } else {
-      nextParams.delete('q')
-    }
-
-    if (nextPage > 1) {
-      nextParams.set('page', String(nextPage))
-    } else {
-      nextParams.delete('page')
-    }
-
-    setSearchParams(nextParams, { replace: true })
-  }
-
-  function submitSearch(event) {
-    event.preventDefault()
-
-    const nextQuery = inputValue.trim()
-
-    setQuery(nextQuery)
-    setPage(1)
-    updateUrl(nextQuery)
-    inputRef.current?.blur()
-  }
-
-  function choosePopularSearch(term) {
-    setInputValue(term)
-    setQuery(term)
-    setPage(1)
-    updateUrl(term)
-  }
-
-  function clearSearch() {
-    setInputValue('')
-    setQuery('')
-    setPage(1)
-    updateUrl('')
-    inputRef.current?.focus()
-  }
-
-  function changePage(nextPage) {
-    if (nextPage < 1) return
-
-    setPage(nextPage)
-    updateUrl(query, nextPage)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
+  const summary = !hasQuery
+    ? ''
+    : noResults
+      ? `No results for ${q || genre}`
+      : allSettled
+        ? `${totalItems} results shown${q ? ` for ${q}` : ''}`
+        : 'Searching'
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#09090f] text-white">
-      <div className="pointer-events-none fixed inset-x-0 top-0 -z-0 h-96 bg-[radial-gradient(ellipse_at_top,rgba(249,115,22,0.13),transparent_65%)]" />
+    <main className="sx-scope mx-auto min-h-screen max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      <SearchStyles />
 
-      <div className="relative mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
-        <header className="mb-8">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-orange-400/15 bg-orange-500/[0.08] px-3 py-1.5 text-orange-300">
-            <Sparkles size={15} />
-            <span className="text-[10px] font-bold uppercase tracking-[0.2em]">
-              Anime Vault
-            </span>
-          </div>
+      <header className="mb-6">
+        <h1 className="sx-text mb-4 text-2xl font-black tracking-tight sm:text-3xl">Search</h1>
 
-          <h1 className="max-w-3xl text-3xl font-black tracking-tight sm:text-5xl">
-            Your next favorite anime
-            <span className="mt-1 block bg-gradient-to-r from-orange-300 via-orange-400 to-amber-400 bg-clip-text text-transparent">
-              is waiting to be discovered.
-            </span>
-          </h1>
+        <SearchBox
+          variant="page"
+          initialValue={q}
+          autoFocus={!q}
+          onSubmit={handleSubmit}
+          onLiveChange={handleLiveChange}
+        />
+      </header>
 
-          <p className="mt-4 max-w-2xl text-sm leading-6 text-gray-400 sm:text-base">
-            Search the anime catalog, discover new stories, and find your next
-            series to add to your watchlist.
-          </p>
-        </header>
-
-        <form onSubmit={submitSearch} className="relative">
-          <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-[#12121c]/95 p-2 shadow-2xl shadow-black/20 transition focus-within:border-orange-400/50 focus-within:shadow-orange-950/10 sm:gap-3">
-            <SearchIcon size={21} className="ml-2 shrink-0 text-orange-300 sm:ml-3" />
-
-            <input
-              ref={inputRef}
-              type="search"
-              value={inputValue}
-              onChange={(event) => setInputValue(event.target.value)}
-              placeholder="Search anime titles..."
-              aria-label="Search anime titles"
-              className="min-w-0 flex-1 bg-transparent py-3 text-sm text-white outline-none placeholder:text-gray-500 sm:text-base"
-            />
-
-            {inputValue && (
-              <button
-                type="button"
-                onClick={clearSearch}
-                aria-label="Clear search"
-                className="rounded-lg p-2 text-gray-400 transition hover:bg-white/5 hover:text-white"
-              >
-                <X size={18} />
-              </button>
-            )}
-
+      {/* Filters */}
+      <section aria-label="Search filters" className="mb-8 space-y-3">
+        <div className="sx-scroll-row" role="group" aria-label="Content type">
+          {SEARCH_TYPES.map((item) => (
             <button
-              type="submit"
-              className="rounded-xl bg-orange-500 px-4 py-3 text-sm font-bold text-white transition hover:bg-orange-400 active:scale-[0.98] sm:px-6"
+              key={item.id}
+              type="button"
+              aria-pressed={activeType === item.id}
+              onClick={() => changeType(item.id)}
+              className={`sx-chip ${activeType === item.id ? 'is-active' : ''}`}
             >
-              Search
+              {item.label}
+              {activeType === item.id &&
+                item.id !== 'all' &&
+                sections[item.id]?.status === 'success' &&
+                sections[item.id].total > 0 && (
+                  <span aria-hidden="true">· {sections[item.id].total.toLocaleString()}</span>
+                )}
             </button>
-          </div>
-        </form>
+          ))}
+        </div>
 
-        {!query && (
-          <section className="mt-6">
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-300">
-              <TrendingUp size={16} className="text-orange-300" />
-              Popular searches
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor="search-genre">Genre</label>
+          <select
+            id="search-genre"
+            value={genre}
+            onChange={(event) => changeGenre(event.target.value)}
+            className="sx-select"
+          >
+            <option value="">All genres</option>
+            {ANIME_GENRES.map((item) => (
+              <option key={item} value={item}>{item}</option>
+            ))}
+          </select>
 
-            <div className="flex flex-wrap gap-2">
-              {popularSearches.map((term) => (
-                <button
-                  key={term}
-                  type="button"
-                  onClick={() => choosePopularSearch(term)}
-                  className="rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-2 text-xs font-medium text-gray-300 transition hover:border-orange-400/30 hover:bg-orange-500/10 hover:text-orange-200 sm:text-sm"
-                >
-                  {term}
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
+          {sortChoices.length > 0 && (
+            <>
+              <label className="sr-only" htmlFor="search-sort">Sort by</label>
+              <select
+                id="search-sort"
+                value={sortChoices.some((option) => option.id === sort) ? sort : 'relevance'}
+                onChange={(event) => updateParams({ sort: event.target.value })}
+                className="sx-select"
+              >
+                {sortChoices.map((option) => (
+                  <option key={option.id} value={option.id}>{option.label}</option>
+                ))}
+              </select>
+            </>
+          )}
 
-        <section className="mt-9">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.15em] text-orange-300">
-                {query ? (
-                  <SearchIcon size={14} />
-                ) : sort === 'trending' ? (
-                  <Flame size={14} />
-                ) : (
-                  <Sparkles size={14} />
-                )}
-
-                {query
-                  ? 'Search results'
-                  : sort === 'trending'
-                    ? 'Trending now'
-                    : 'Discover'}
-              </div>
-
-              <h2 className="text-xl font-bold text-white sm:text-2xl">
-                {query ? (
-                  <>
-                    Results for{' '}
-                    <span className="text-orange-300">"{query}"</span>
-                  </>
-                ) : sort === 'trending' ? (
-                  'Anime everyone is watching'
-                ) : (
-                  'Popular anime'
-                )}
-              </h2>
-
-              <p className="mt-1.5 text-xs text-gray-500 sm:text-sm" aria-live="polite">
-                {loading
-                  ? 'Finding anime for you...'
-                  : `${anime.length} anime on this page`}
-              </p>
-            </div>
-
+          {(genre || sort !== 'relevance' || type !== 'all') && (
             <button
               type="button"
-              onClick={() => setFiltersOpen((current) => !current)}
-              aria-expanded={filtersOpen}
-              className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
-                filtersOpen
-                  ? 'border-orange-400/30 bg-orange-500/10 text-orange-200'
-                  : 'border-white/10 bg-white/[0.03] text-gray-300 hover:bg-white/5'
-              }`}
+              onClick={() => updateParams({ genre: '', sort: '', type: '' })}
+              className="sx-link-btn inline-flex items-center gap-1 px-2"
             >
-              <SlidersHorizontal size={16} />
-              Sort
+              <X size={13} aria-hidden="true" /> Reset filters
             </button>
-          </div>
-
-          {filtersOpen && (
-            <div className="mt-4 flex flex-col gap-4 rounded-2xl border border-white/[0.08] bg-[#11111b] p-4 sm:flex-row sm:items-end sm:justify-between">
-              <div className="w-full sm:max-w-sm">
-                <label
-                  htmlFor="search-sort"
-                  className="mb-2 block text-sm font-semibold text-gray-200"
-                >
-                  Sort and discover
-                </label>
-
-                <select
-                  id="search-sort"
-                  value={sort}
-                  onChange={(event) => {
-                    setSort(event.target.value)
-                    setPage(1)
-                    updateUrl(query)
-                  }}
-                  className="w-full rounded-xl border border-white/10 bg-[#09090f] px-4 py-3 text-sm text-white outline-none focus:border-orange-400"
-                >
-                  {sortOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <p className="max-w-sm text-xs leading-5 text-gray-500">
-                Sorting applies to the results returned by the current API page.
-                Use Trending to discover currently popular anime.
-              </p>
-            </div>
           )}
-        </section>
+        </div>
+      </section>
 
-        {saveMessage && (
-          <div
-            role="status"
-            className="mt-5 rounded-xl border border-orange-400/20 bg-orange-500/[0.07] px-4 py-3 text-sm text-orange-200"
-          >
-            {saveMessage}
-          </div>
-        )}
+      <p className="sr-only" role="status" aria-live="polite">{summary}</p>
 
-        <div className="mt-5">
-          {loading ? (
-            <SearchSkeleton />
-          ) : error ? (
-            <div className="rounded-2xl border border-red-400/20 bg-red-500/[0.04] px-5 py-12 text-center">
-              <AlertCircle size={30} className="mx-auto text-red-300" />
-
-              <h3 className="mt-4 text-lg font-bold text-white">
-                We couldn't load the anime
-              </h3>
-
-              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-gray-400">
-                {error}
-              </p>
-
-              <button
-                type="button"
-                onClick={() => loadResults(query, page, sort)}
-                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-orange-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-orange-400"
-              >
-                <RefreshCw size={16} />
-                Try again
-              </button>
-            </div>
-          ) : anime.length > 0 ? (
-            <div className="grid gap-3 sm:gap-4">
-              {anime.map((item, index) => {
-                const id = getAnimeId(item)
-                const saved = savedAnimeIds.includes(String(id))
-
-                return (
-                  <AnimeResultCard
-                    key={id || `${item.title}-${index}`}
-                    anime={item}
-                    index={index}
-                    user={user}
-                    isSaved={saved}
-                    isSaving={savingAnimeId === String(id)}
-                    onSave={handleSaveAnime}
-                  />
-                )
-              })}
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#11111b] px-5 py-14 text-center">
-              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-orange-400/10 bg-orange-500/10 text-orange-300">
-                <SearchX size={30} />
+      {/* Landing: nothing searched yet */}
+      {!hasQuery && (
+        <div className="space-y-10">
+          {recent.length > 0 && (
+            <section aria-labelledby="recent-heading" className="sx-rise">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 id="recent-heading" className="sx-text flex items-center gap-2 text-lg font-black">
+                  <Clock size={18} className="sx-accent" aria-hidden="true" /> Recent searches
+                </h2>
+                <button type="button" onClick={clearRecent} className="sx-link-btn">
+                  Clear history
+                </button>
               </div>
 
-              <h3 className="mt-5 text-xl font-bold text-white">
-                No anime found
-              </h3>
+              <ul className="flex flex-wrap gap-2">
+                {recent.map((label) => (
+                  <li key={label} className="flex items-center">
+                    <button type="button" onClick={() => runSearch(label)} className="sx-chip rounded-r-none">
+                      {label}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeRecent(label)}
+                      aria-label={`Remove ${label} from search history`}
+                      className="sx-chip rounded-l-none border-l-0 px-2"
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
-              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-gray-400">
-                Try another title or check your spelling. You can also explore
-                trending anime to discover something new.
-              </p>
+          {trending.items.length > 0 && (
+            <section aria-labelledby="trending-heading" className="sx-rise">
+              <h2 id="trending-heading" className="sx-text mb-3 flex items-center gap-2 text-lg font-black">
+                <TrendingUp size={18} className="sx-accent" aria-hidden="true" />
+                {trending.source === 'anime' ? 'Trending anime' : 'Trending searches'}
+              </h2>
 
-              <button
-                type="button"
-                onClick={clearSearch}
-                className="mt-5 rounded-xl bg-orange-500 px-5 py-3 text-sm font-bold text-white transition hover:bg-orange-400"
-              >
-                Browse popular anime
-              </button>
+              <ul className="flex flex-wrap gap-2">
+                {trending.items.map((item) => (
+                  <li key={item.label}>
+                    {item.href ? (
+                      <Link to={item.href} className="sx-chip">{item.label}</Link>
+                    ) : (
+                      <button type="button" onClick={() => runSearch(item.label)} className="sx-chip">
+                        {item.label}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section aria-labelledby="popular-heading" className="sx-rise">
+            <h2 id="popular-heading" className="sx-text mb-4 text-lg font-black">
+              Popular anime right now
+            </h2>
+
+            {popular.status === 'error' ? (
+              <InlineError message="Popular anime could not be loaded." />
+            ) : (
+              <div className={GRID_ANIME}>
+                {popular.status === 'success' ? (
+                  popular.items.map((anime) => <AnimeResultCard key={anime.id} anime={anime} />)
+                ) : (
+                  <CardSkeletons count={6} />
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Results */}
+      {hasQuery && (
+        <div className="space-y-12">
+          {visibleKeys.map((key) => {
+            const meta = SECTIONS[key]
+            const section = sections[key]
+            const Icon = meta.icon
+            const single = activeKeys.length === 1
+            const loading = section.status === 'loading'
+
+            return (
+              <section key={key} aria-labelledby={`section-${key}`} className="sx-rise">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <h2 id={`section-${key}`} className="sx-text flex items-center gap-2 text-xl font-black">
+                    <Icon size={19} className="sx-accent" aria-hidden="true" />
+                    {meta.title}
+                    {section.status === 'success' && section.total > 0 && (
+                      <span className="sx-muted text-sm font-semibold">
+                        {section.total.toLocaleString()}
+                      </span>
+                    )}
+                  </h2>
+
+                  {!single && section.status === 'success' && section.hasMore && (
+                    <button
+                      type="button"
+                      onClick={() => changeType(key)}
+                      className="sx-btn sx-btn-secondary group rounded-xl px-4 py-2 text-xs font-bold"
+                    >
+                      See all {meta.title.toLowerCase()}
+                      <ArrowRight size={14} className="transition group-hover:translate-x-1" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {section.status === 'error' ? (
+                  <InlineError message={section.error} onRetry={() => retry(key)} />
+                ) : (
+                  <>
+                    <div className={meta.grid} aria-busy={loading}>
+                      {loading ? (
+                        <CardSkeletons count={single ? 12 : 6} aspect={meta.aspect} />
+                      ) : (
+                        section.items.map(meta.render)
+                      )}
+                    </div>
+
+                    {single && section.hasMore && (
+                      <div className="mt-8 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => loadMore(key)}
+                          disabled={section.status === 'loadingMore'}
+                          className="sx-btn sx-btn-primary rounded-xl px-6 py-3 text-sm font-bold"
+                        >
+                          {section.status === 'loadingMore' ? (
+                            <>
+                              <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+                              Loading…
+                            </>
+                          ) : (
+                            'Load more'
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {single && section.status === 'success' && section.items.length === 0 && (
+                      <p className="sx-muted py-8 text-center text-sm">
+                        No {meta.title.toLowerCase()} matched your search.
+                      </p>
+                    )}
+                  </>
+                )}
+              </section>
+            )
+          })}
+
+          {noResults && (
+            <div className="sx-card sx-rise mx-auto max-w-xl px-6 py-12 text-center">
+              <SearchX size={34} className="sx-accent mx-auto mb-4" aria-hidden="true" />
+              <h2 className="text-lg font-black">
+                No results for “{q || genre}”
+              </h2>
+              <ul className="sx-muted mx-auto mt-3 max-w-sm space-y-1 text-left text-sm">
+                <li>• Check the spelling or try a shorter search.</li>
+                <li>• Try the original or English title.</li>
+                <li>• Remove filters to widen the results.</li>
+              </ul>
+
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                {(genre || type !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => updateParams({ genre: '', type: '', sort: '' })}
+                    className="sx-btn sx-btn-secondary rounded-xl px-5 py-2.5 text-xs font-bold"
+                  >
+                    Reset filters
+                  </button>
+                )}
+
+                <Link to="/explore" className="sx-btn sx-btn-primary rounded-xl px-5 py-2.5 text-xs font-bold">
+                  Browse Explore
+                </Link>
+              </div>
             </div>
           )}
         </div>
-
-        {!loading && !error && anime.length > 0 && (
-          <nav
-            aria-label="Search result pages"
-            className="mt-8 flex items-center justify-center gap-4"
-          >
-            <button
-              type="button"
-              onClick={() => changePage(page - 1)}
-              disabled={page <= 1}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold text-gray-300 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30"
-            >
-              <ChevronLeft size={17} />
-              Previous
-            </button>
-
-            <span className="text-sm text-gray-400">
-              Page <span className="font-bold text-white">{page}</span>
-            </span>
-
-            <button
-              type="button"
-              onClick={() => changePage(page + 1)}
-              disabled={!hasNextPage}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold text-gray-300 transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30"
-            >
-              Next
-              <ChevronRight size={17} />
-            </button>
-          </nav>
-        )}
-
-        <section className="mt-12 overflow-hidden rounded-2xl border border-orange-400/15 bg-gradient-to-br from-orange-500/[0.08] via-[#11111b] to-amber-500/[0.04] p-5 sm:p-7">
-          <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-            <div className="flex items-start gap-4">
-              <div className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-orange-400/15 bg-orange-500/10 text-orange-300 sm:flex">
-                <Compass size={23} />
-              </div>
-
-              <div>
-                <h2 className="font-bold text-white sm:text-lg">
-                  Your next adventure starts here
-                </h2>
-
-                <p className="mt-1 max-w-lg text-sm leading-6 text-gray-400">
-                  Explore the catalog, discover new genres, and build your
-                  personal anime collection.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              <Link
-                to="/explore"
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm font-semibold text-gray-200 transition hover:bg-white/[0.08]"
-              >
-                Explore anime
-                <ArrowRight size={16} />
-              </Link>
-
-              <Link
-                to="/trending"
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-orange-400"
-              >
-                <Play size={15} />
-                Trending anime
-              </Link>
-            </div>
-          </div>
-        </section>
-
-        <footer className="mt-8 flex flex-col items-center justify-between gap-2 border-t border-white/[0.06] pt-5 text-center text-xs text-gray-600 sm:flex-row sm:text-left">
-          <span>Anime Vault · Discover your next favorite</span>
-          <span>Anime information powered by AniList</span>
-        </footer>
-      </div>
+      )}
     </main>
   )
 }

@@ -1,142 +1,53 @@
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 
-@import 'tailwindcss';
+/* App-level styles complement index.css and theme.css */
 
 :root {
   font-family: 'Inter', sans-serif;
-  color: #ffffff;
-  background: #080808;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  --av-bg: #080808;
-  --av-surface: #111111;
-  --av-surface-light: #191919;
-  --av-orange: #ff8a00;
-  --av-orange-light: #ffb703;
-  --av-border: rgba(255, 255, 255, 0.08);
-  --av-muted: #999999;
+  /* Dynamic theme aliases */
+
+  --av-bg: var(--theme-background);
+  --av-surface: var(--theme-surface);
+  --av-surface-light: var(--theme-surface-elevated);
+  --av-orange: var(--theme-primary);
+  --av-orange-light: var(--theme-accent);
+  --av-border: var(--theme-border);
+  --av-muted: var(--theme-text-muted);
+
+  --av-seasonal-primary: var(--theme-primary);
+  --av-seasonal-secondary: var(--theme-secondary);
+  --av-seasonal-accent: var(--theme-accent);
+  --av-seasonal-background: var(--theme-background);
+  --av-seasonal-surface: var(--theme-surface);
+  --av-seasonal-text: var(--theme-text-on-background);
+  --av-seasonal-border: var(--theme-border);
+  --av-seasonal-glow: var(--theme-glow);
+
+  /* Contrast-aware text aliases */
+
+  --av-text-background: var(--theme-text-on-background, var(--theme-text));
+  --av-text-surface: var(--theme-text-on-surface, var(--theme-text));
+  --av-text-elevated: var(--theme-text-on-elevated, var(--theme-text));
+  --av-text-primary: var(--theme-text-on-primary, var(--theme-text));
+  --av-text-secondary: var(--theme-text-on-secondary, var(--theme-text));
+  --av-text-accent: var(--theme-text-on-accent, var(--theme-text));
+
+  --av-transition: var(--theme-transition-speed, 350ms) ease;
 }
 
-* {
-  box-sizing: border-box;
-}
-
-html {
-  background: var(--av-bg);
-  scroll-behavior: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--av-orange) #111111;
-}
-
-body {
-  margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
-  overflow-x: hidden;
-  background: var(--av-bg);
-  color: #ffffff;
-}
-
-body,
-button,
-input,
-textarea,
-select {
-  font-family: 'Inter', sans-serif;
-}
-
-button,
-input,
-textarea,
-select {
-  font-size: inherit;
-}
-
-button {
-  cursor: pointer;
-}
-
-button:disabled {
-  cursor: not-allowed;
-}
-
-a {
-  color: inherit;
-  text-decoration: none;
-}
-
-img,
-video {
-  display: block;
-  max-width: 100%;
-}
-
-img {
-  object-fit: cover;
-}
-
-::selection {
-  background: rgba(255, 138, 0, 0.35);
-  color: #ffffff;
-}
-
-:focus-visible {
-  outline: 2px solid var(--av-orange);
-  outline-offset: 3px;
-}
-
-/* Lenis smooth scrolling */
-
-html.lenis,
-html.lenis body {
-  height: auto;
-}
-
-.lenis.lenis-smooth {
-  scroll-behavior: auto !important;
-}
-
-.lenis.lenis-smooth [data-lenis-prevent] {
-  overscroll-behavior: contain;
-}
-
-.lenis.lenis-stopped {
-  overflow: hidden;
-}
-
-.lenis.lenis-scrolling iframe {
-  pointer-events: none;
-}
-
-/* Scrollbar */
-
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: #0b0b0b;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #333333;
-  border-radius: 20px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--av-orange);
-}
-
-/* Main application */
+/* Application */
 
 #root {
   min-height: 100vh;
   width: 100%;
+  background: var(--theme-background);
+  color: var(--av-text-background);
 }
 
 main {
@@ -149,46 +60,99 @@ main {
   margin: 0 auto;
 }
 
-/* Orange glow effects */
+/* Seasonal backgrounds */
 
-.orange-glow {
-  box-shadow: 0 0 25px rgba(255, 138, 0, 0.15);
+.seasonal-background {
+  background-color: var(--theme-background);
+  color: var(--av-text-background);
+  transition:
+    background-color var(--av-transition),
+    color var(--av-transition);
 }
 
-.orange-text {
-  color: var(--av-orange);
+.seasonal-surface {
+  background-color: var(--theme-surface);
+  color: var(--av-text-surface);
+  transition:
+    background-color var(--av-transition),
+    border-color var(--av-transition),
+    color var(--av-transition);
 }
 
-.orange-gradient {
-  background: linear-gradient(135deg, #ff8a00, #ffb703);
+.seasonal-text {
+  color: var(--av-text-background);
+  transition: color var(--av-transition);
 }
 
-.orange-gradient-text {
-  background: linear-gradient(135deg, #ff8a00, #ffb703);
+.seasonal-primary {
+  color: var(--theme-primary);
+}
+
+.seasonal-primary-bg {
+  background-color: var(--theme-primary);
+  color: var(--av-text-primary);
+}
+
+.seasonal-accent {
+  color: var(--theme-accent);
+}
+
+.seasonal-border {
+  border-color: var(--theme-border);
+}
+
+/* Seasonal gradient */
+
+.seasonal-gradient {
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary),
+    var(--theme-secondary),
+    var(--theme-accent)
+  );
+  color: var(--av-text-primary);
+}
+
+.seasonal-gradient-text {
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary),
+    var(--theme-accent)
+  );
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
 }
 
-/* Cards */
+/* Global theme-aware surfaces */
+
+.av-card,
+.seasonal-card {
+  background-color: var(--theme-surface);
+  color: var(--av-text-surface);
+  border: 1px solid var(--theme-border);
+  transition:
+    background-color var(--av-transition),
+    border-color var(--av-transition),
+    box-shadow var(--av-transition),
+    color var(--av-transition);
+}
 
 .av-card {
-  background: var(--av-surface);
-  border: 1px solid var(--av-border);
   border-radius: 16px;
-  transition:
-    transform 0.3s ease,
-    border-color 0.3s ease,
-    box-shadow 0.3s ease;
 }
 
 .av-card:hover {
-  transform: translateY(-4px);
-  border-color: rgba(255, 138, 0, 0.35);
-  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.25);
+  border-color: color-mix(
+    in srgb,
+    var(--theme-primary) 50%,
+    transparent
+  );
+
+  box-shadow: 0 12px 35px var(--theme-glow);
 }
 
-/* Buttons */
+/* Theme-aware buttons */
 
 .av-button {
   display: inline-flex;
@@ -198,22 +162,37 @@ main {
   border: none;
   border-radius: 10px;
   padding: 11px 20px;
-  background: linear-gradient(135deg, #ff8a00, #ffb703);
-  color: #111111;
+
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary),
+    var(--theme-accent)
+  );
+
+  color: var(--av-text-primary);
   font-weight: 800;
+
   transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease,
-    opacity 0.2s ease;
+    background var(--av-transition),
+    color var(--av-transition),
+    box-shadow var(--av-transition),
+    transform 0.2s ease;
 }
 
 .av-button:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 25px rgba(255, 138, 0, 0.2);
+  box-shadow: 0 8px 25px var(--theme-glow);
 }
 
 .av-button:active {
   transform: scale(0.97);
+}
+
+/* Theme-aware borders */
+
+.av-themed-border {
+  border-color: var(--theme-border);
+  transition: border-color var(--av-transition);
 }
 
 /* Inputs */
@@ -221,22 +200,22 @@ main {
 input,
 textarea,
 select {
-  color: #ffffff;
+  color: var(--av-text-background);
 }
 
 input::placeholder,
 textarea::placeholder {
-  color: #777777;
+  color: var(--theme-text-muted);
 }
 
 input:focus,
 textarea:focus,
 select:focus {
-  outline: none;
-  border-color: var(--av-orange);
+  outline-color: var(--theme-primary);
+  border-color: var(--theme-primary);
 }
 
-/* Anime images */
+/* Anime imagery */
 
 .anime-image {
   width: 100%;
@@ -254,7 +233,7 @@ select:focus {
   transform: scale(1.06);
 }
 
-/* Video player */
+/* Video */
 
 video {
   background: #000000;
@@ -264,13 +243,49 @@ video:focus {
   outline: none;
 }
 
-/* Loading animation */
+/* Theme glow */
+
+.orange-glow {
+  box-shadow: 0 0 25px var(--theme-glow);
+}
+
+.orange-text {
+  color: var(--theme-primary);
+}
+
+.orange-gradient {
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary),
+    var(--theme-accent)
+  );
+  color: var(--av-text-primary);
+}
+
+.orange-gradient-text {
+  background: linear-gradient(
+    135deg,
+    var(--theme-primary),
+    var(--theme-accent)
+  );
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* Loading spinner */
 
 .av-spinner {
   width: 35px;
   height: 35px;
-  border: 3px solid rgba(255, 138, 0, 0.2);
-  border-top-color: var(--av-orange);
+
+  border: 3px solid color-mix(
+    in srgb,
+    var(--theme-primary) 20%,
+    transparent
+  );
+
+  border-top-color: var(--theme-primary);
   border-radius: 50%;
   animation: av-spin 0.8s linear infinite;
 }
@@ -281,7 +296,7 @@ video:focus {
   }
 }
 
-/* Fade animations */
+/* Fade animation */
 
 .av-fade-in {
   animation: av-fade-in 0.5s ease both;
@@ -299,7 +314,7 @@ video:focus {
   }
 }
 
-/* Page transitions */
+/* Page animation */
 
 .av-page-enter {
   animation: av-page-enter 0.45s ease both;
@@ -317,7 +332,7 @@ video:focus {
   }
 }
 
-/* Horizontal scrolling sections */
+/* Horizontal scrolling */
 
 .av-horizontal-scroll {
   display: flex;
@@ -337,37 +352,49 @@ video:focus {
   scroll-snap-align: start;
 }
 
-/* Selection and overlay */
+/* Glass and overlays */
 
 .av-overlay {
   background: rgba(0, 0, 0, 0.7);
+  color: #ffffff;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
 
 .av-glass {
-  background: rgba(20, 20, 20, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: color-mix(
+    in srgb,
+    var(--theme-surface) 75%,
+    transparent
+  );
+
+  border: 1px solid var(--theme-border);
+  color: var(--av-text-surface);
+
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+}
+
+/* Seasonal color transition utility */
+
+.av-seasonal-transition {
+  transition:
+    color var(--av-transition),
+    background-color var(--av-transition),
+    border-color var(--av-transition),
+    box-shadow var(--av-transition);
 }
 
 /* Responsive */
 
 @media (max-width: 768px) {
-  ::-webkit-scrollbar {
-    width: 4px;
-    height: 4px;
-  }
-
-  .av-card:hover {
-    transform: none;
-  }
-
+  .av-card:hover,
   .av-button:hover {
     transform: none;
   }
 }
+
+/* Reduced motion */
 
 @media (prefers-reduced-motion: reduce) {
   *,

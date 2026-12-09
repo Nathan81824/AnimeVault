@@ -91,6 +91,47 @@ const getProfileName = (profile, fallback = 'Anime Vault user') =>
 
 const getProfileAvatar = (profile) => profile?.avatar_url || null
 
+// Attach sender profiles to community messages.
+// This makes avatars available immediately without requiring a page reload.
+async function attachSenderProfiles(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return []
+  }
+
+  const senderIds = [
+    ...new Set(
+      messages
+        .map((message) => message.sender_id)
+        .filter(Boolean),
+    ),
+  ]
+
+  if (senderIds.length === 0) return messages
+
+  const { data: profiles, error } = await supabase
+    .from('profiles')
+    .select('id, username, display_name, avatar_url, banner_url')
+    .in('id', senderIds)
+
+  if (error) {
+    console.error('[Community] Sender profile lookup failed:', error)
+    return messages
+  }
+
+  const profileMap = Object.fromEntries(
+    (profiles || []).map((profile) => [profile.id, profile]),
+  )
+
+  return messages.map((message) => ({
+    ...message,
+    profile:
+      message.profile ||
+      message.sender ||
+      profileMap[message.sender_id] ||
+      null,
+  }))
+}
+
 async function fetchFavoriteAnimeCover(favorite) {
   const response = await fetch('https://graphql.anilist.co', {
     method: 'POST',
@@ -1119,7 +1160,11 @@ function CommunityPanel({ session }) {
 
     try {
       const result = await chatService.getCommunityMessages(roomId)
-      setRoomMessages(Array.isArray(result) ? result : [])
+      const messagesWithProfiles = await attachSenderProfiles(
+        Array.isArray(result) ? result : [],
+      )
+
+      setRoomMessages(messagesWithProfiles)
     } catch (err) {
       console.error('[Community] Message loading failed:', err)
       setError(err.message || 'Could not load room messages.')
@@ -1161,29 +1206,46 @@ function CommunityPanel({ session }) {
       try {
         channel = await chatService.subscribeToCommunityMessages(
           activeRoom.id,
-          (payload) => {
+          async (payload) => {
             if (cancelled) return
 
             const eventType = payload?.eventType || payload?.event
             const incoming = payload?.new || payload?.message || payload
             const deleted = payload?.old || payload
 
-            if (eventType === 'INSERT' || incoming?.id) {
-              if (incoming?.id && incoming?.room_id === activeRoom.id) {
-                setRoomMessages((current) => {
-                  if (current.some((item) => item.id === incoming.id)) {
-                    return current
-                  }
-
-                  return [...current, incoming]
-                })
-              }
-            }
-
             if (eventType === 'DELETE' && deleted?.id) {
               setRoomMessages((current) =>
                 current.filter((item) => item.id !== deleted.id),
               )
+              return
+            }
+
+            if (
+              (eventType === 'INSERT' || incoming?.id) &&
+              incoming?.id &&
+              incoming?.room_id === activeRoom.id
+            ) {
+              const [messageWithProfile] = await attachSenderProfiles([
+                incoming,
+              ])
+
+              if (cancelled) return
+
+              setRoomMessages((current) => {
+                const existingIndex = current.findIndex(
+                  (item) => item.id === messageWithProfile.id,
+                )
+
+                if (existingIndex !== -1) {
+                  return current.map((item) =>
+                    item.id === messageWithProfile.id
+                      ? { ...item, ...messageWithProfile }
+                      : item,
+                  )
+                }
+
+                return [...current, messageWithProfile]
+              })
             }
           },
         )
@@ -1311,12 +1373,22 @@ function CommunityPanel({ session }) {
       })
 
       if (message) {
+        const [messageWithProfile] = await attachSenderProfiles([message])
+
         setRoomMessages((current) => {
-          if (current.some((item) => item.id === message.id)) {
-            return current
+          const existingIndex = current.findIndex(
+            (item) => item.id === messageWithProfile.id,
+          )
+
+          if (existingIndex !== -1) {
+            return current.map((item) =>
+              item.id === messageWithProfile.id
+                ? { ...item, ...messageWithProfile }
+                : item,
+            )
           }
 
-          return [...current, message]
+          return [...current, messageWithProfile]
         })
       }
 

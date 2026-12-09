@@ -18,6 +18,9 @@ import {
   ExternalLink,
   ChevronUp,
   ChevronDown,
+  Search,
+  Check,
+  Sparkles,
 } from 'lucide-react'
 
 import { useAuthStore } from '../features/auth/authStore'
@@ -40,6 +43,8 @@ const AUDIO_TYPES = [
   'audio/webm',
   'audio/x-wav',
 ]
+
+const ANILIST_URL = 'https://graphql.anilist.co'
 
 function parseHttpUrl(value) {
   if (!value?.trim()) return null
@@ -218,6 +223,15 @@ function getMinimumDateTime() {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
 }
 
+function getAnimeTitle(anime) {
+  return (
+    anime?.title?.english ||
+    anime?.title?.romaji ||
+    anime?.title?.native ||
+    'Unknown anime'
+  )
+}
+
 export default function Upload() {
   const navigate = useNavigate()
   const user = useAuthStore((state) => state.user)
@@ -243,6 +257,12 @@ export default function Upload() {
   const [scheduledAt, setScheduledAt] = useState('')
   const [localError, setLocalError] = useState('')
   const [action, setAction] = useState('')
+
+  // Anime recognition
+  const [animeMatches, setAnimeMatches] = useState([])
+  const [selectedAnime, setSelectedAnime] = useState(null)
+  const [animeLoading, setAnimeLoading] = useState(false)
+  const [animeMessage, setAnimeMessage] = useState('')
 
   const videoInputRef = useRef(null)
   const imageInputRef = useRef(null)
@@ -271,6 +291,96 @@ export default function Upload() {
     }
   }, [])
 
+  // Automatically search AniList when title or caption changes.
+  useEffect(() => {
+    const searchText = title.trim() || caption.trim().slice(0, 100)
+
+    setSelectedAnime(null)
+    setAnimeMatches([])
+    setAnimeMessage('')
+
+    if (searchText.length < 3) {
+      setAnimeLoading(false)
+      return
+    }
+
+    const controller = new AbortController()
+
+    const timeout = setTimeout(async () => {
+      setAnimeLoading(true)
+
+      try {
+        const query = `
+          query ($search: String) {
+            Page(perPage: 8) {
+              media(search: $search, type: ANIME) {
+                id
+                title {
+                  english
+                  romaji
+                  native
+                }
+                coverImage {
+                  medium
+                  large
+                }
+                seasonYear
+                format
+              }
+            }
+          }
+        `
+
+        const response = await fetch(ANILIST_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            query,
+            variables: { search: searchText },
+          }),
+          signal: controller.signal,
+        })
+
+        if (!response.ok) {
+          throw new Error('Anime search is temporarily unavailable.')
+        }
+
+        const result = await response.json()
+
+        if (result.errors?.length) {
+          throw new Error('AniList could not complete the anime search.')
+        }
+
+        const media = result.data?.Page?.media || []
+
+        setAnimeMatches(media)
+        setAnimeMessage(
+          media.length
+            ? 'Select the anime featured in your Short.'
+            : 'No matching anime found. You can still publish your Short.',
+        )
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          setAnimeMessage(
+            'Anime recognition is unavailable right now. You can still continue.',
+          )
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setAnimeLoading(false)
+        }
+      }
+    }, 550)
+
+    return () => {
+      clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [title, caption])
+
   const switchMode = (nextMode) => {
     if (busy) return
 
@@ -298,7 +408,6 @@ export default function Upload() {
     setVideoDuration(null)
 
     const nextPreview = createObjectUrl(file)
-
     setVideoFile(file)
 
     setVideoPreview((previous) => {
@@ -420,7 +529,6 @@ export default function Upload() {
     }
 
     const nextPreview = createObjectUrl(file)
-
     setAudioFile(file)
 
     setAudioPreview((previous) => {
@@ -467,7 +575,6 @@ export default function Upload() {
 
     if (mode === 'media') {
       if (images.length === 0) return 'Add at least one picture.'
-
       if (!audioFile) return 'Choose background music.'
 
       if (pictureDuration > totalDuration) {
@@ -514,12 +621,24 @@ export default function Upload() {
     try {
       let result
 
+      const anime = selectedAnime
+        ? {
+            id: selectedAnime.id,
+            title: getAnimeTitle(selectedAnime),
+            coverImage:
+              selectedAnime.coverImage?.large ||
+              selectedAnime.coverImage?.medium ||
+              null,
+          }
+        : null
+
       if (mode === 'video') {
         result = await shortService.createShort({
           video: videoFile,
           title: title.trim(),
           caption: caption.trim(),
           status: type === 'publish' ? 'published' : 'draft',
+          anime,
         })
       } else if (mode === 'link') {
         const source = getVideoSource(videoUrl)
@@ -529,6 +648,7 @@ export default function Upload() {
           title: title.trim(),
           caption: caption.trim(),
           status: type === 'publish' ? 'published' : 'draft',
+          anime,
         })
       }
 
@@ -1061,6 +1181,131 @@ export default function Upload() {
               </p>
             </div>
 
+            {/* Anime recognition and selection */}
+            <div className="rounded-2xl border border-vault-accent/20 bg-black/10 p-4">
+              <div className="flex items-center gap-2">
+                <Sparkles size={19} className="text-vault-accent" />
+                <h2 className="font-bold text-white">Identify the anime</h2>
+                <span className="ml-auto rounded-full bg-vault-accent/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-vault-accent">
+                  AniList
+                </span>
+              </div>
+
+              <p className="mt-2 text-xs leading-5 text-vault-muted">
+                We search using your Short title or caption. Choose the anime
+                that appears in your video.
+              </p>
+
+              <div className="mt-3 flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                {animeLoading ? (
+                  <LoaderCircle
+                    size={17}
+                    className="animate-spin text-vault-accent"
+                  />
+                ) : (
+                  <Search size={17} className="text-vault-muted" />
+                )}
+
+                <span className="min-w-0 flex-1 truncate text-sm text-vault-muted">
+                  {animeLoading
+                    ? 'Searching anime titles...'
+                    : title.trim() || caption.trim()
+                      ? 'Anime search uses your title/caption'
+                      : 'Enter a title or caption to search'}
+                </span>
+              </div>
+
+              {selectedAnime && (
+                <div className="mt-3 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
+                  {selectedAnime.coverImage?.medium && (
+                    <img
+                      src={selectedAnime.coverImage.medium}
+                      alt={getAnimeTitle(selectedAnime)}
+                      className="h-16 w-11 rounded-lg object-cover"
+                    />
+                  )}
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      Selected anime
+                    </p>
+                    <p className="mt-1 truncate text-sm font-bold text-white">
+                      {getAnimeTitle(selectedAnime)}
+                    </p>
+                    {selectedAnime.seasonYear && (
+                      <p className="mt-1 text-xs text-vault-muted">
+                        {selectedAnime.seasonYear}
+                      </p>
+                    )}
+                  </div>
+
+                  <Check size={19} className="shrink-0 text-emerald-300" />
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAnime(null)}
+                    aria-label="Remove selected anime"
+                    className="rounded-lg p-1.5 text-vault-muted hover:bg-white/5 hover:text-white"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              )}
+
+              {animeMatches.length > 0 && !selectedAnime && (
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {animeMatches.map((anime) => (
+                    <button
+                      key={anime.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAnime(anime)
+                        setAnimeMessage('')
+                      }}
+                      className="group overflow-hidden rounded-xl border border-white/10 bg-white/[0.03] text-left transition hover:border-vault-accent/50 hover:bg-vault-accent/5"
+                    >
+                      <div className="aspect-[3/4] overflow-hidden bg-black/30">
+                        {anime.coverImage?.medium ? (
+                          <img
+                            src={anime.coverImage.medium}
+                            alt={getAnimeTitle(anime)}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                          />
+                        ) : (
+                          <div className="flex h-full items-center justify-center text-vault-muted">
+                            <Film size={25} />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-2">
+                        <p className="line-clamp-2 text-xs font-bold text-white">
+                          {getAnimeTitle(anime)}
+                        </p>
+                        <p className="mt-1 text-[10px] text-vault-muted">
+                          {anime.seasonYear || 'Anime'}
+                          {anime.format ? ` · ${anime.format}` : ''}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {animeMessage && (
+                <p className="mt-3 text-xs leading-5 text-vault-muted">
+                  {animeMessage}
+                </p>
+              )}
+
+              {selectedAnime && (
+                <p className="mt-3 text-xs text-emerald-300">
+                  Anime association will be saved with your Short.
+                </p>
+              )}
+            </div>
+
             <div className="rounded-xl border border-white/10 bg-black/10 p-4">
               <div className="mb-4 flex items-center gap-2">
                 <CalendarClock size={19} className="text-vault-accent" />
@@ -1209,6 +1454,26 @@ export default function Upload() {
                       ? `${videoSource.platform} preview`
                       : 'Waiting for media'}
               </div>
+
+              {selectedAnime && (
+                <div className="mt-4 flex items-center gap-3 rounded-xl border border-vault-accent/20 bg-vault-accent/5 p-3">
+                  {selectedAnime.coverImage?.medium && (
+                    <img
+                      src={selectedAnime.coverImage.medium}
+                      alt=""
+                      className="h-12 w-9 rounded object-cover"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-wider text-vault-accent">
+                      Anime
+                    </p>
+                    <p className="truncate text-xs font-bold text-white">
+                      {getAnimeTitle(selectedAnime)}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-vault-surface p-5">
@@ -1218,6 +1483,7 @@ export default function Upload() {
                 <li>• Preview your video before publishing.</li>
                 <li>• Give your Short a clear title.</li>
                 <li>• Arrange pictures in the order you want.</li>
+                <li>• Select the anime to help organize anime-related Shorts.</li>
                 <li>• Only use media you have permission to use.</li>
               </ul>
 

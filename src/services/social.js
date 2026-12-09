@@ -1,5 +1,6 @@
 
 import { supabase } from '../lib/supabase'
+import notificationService from '../features/notifications/notificationService'
 
 const SHORTS_TABLE = 'shorts'
 const LIKES_TABLE = 'short_likes'
@@ -14,6 +15,81 @@ const getCurrentUser = async () => {
   if (error) throw error
 
   return data?.user ?? null
+}
+
+const getShortDetails = async (shortId) => {
+  if (!shortId) {
+    throw new Error('A Short ID is required.')
+  }
+
+  const { data, error } = await supabase
+    .from(SHORTS_TABLE)
+    .select('id, user_id, title')
+    .eq('id', shortId)
+    .maybeSingle()
+
+  if (error) throw error
+
+  if (!data) {
+    throw new Error('This Short could not be found.')
+  }
+
+  return data
+}
+
+const sendShortNotification = async ({
+  recipientId,
+  actorId,
+  type,
+  title,
+  body,
+  shortId,
+}) => {
+  console.log('[socialService] Notification requested:', {
+    recipientId,
+    actorId,
+    type,
+    shortId,
+  })
+
+  if (!recipientId || !actorId) {
+    console.warn('[socialService] Notification skipped: missing user ID.')
+    return null
+  }
+
+  if (recipientId === actorId) {
+    console.log('[socialService] Notification skipped: self-action.')
+    return null
+  }
+
+  try {
+    const notification = await notificationService.createNotification({
+      recipientId,
+      actorId,
+      type,
+      title,
+      body,
+      link: `/shorts/${shortId}`,
+      entityId: shortId,
+    })
+
+    console.log('[socialService] Notification creation result:', notification)
+
+    return notification
+  } catch (error) {
+    console.error('[socialService] Notification creation failed:', {
+      message: error?.message,
+      code: error?.code,
+      details: error?.details,
+      hint: error?.hint,
+      type,
+      recipientId,
+      actorId,
+      shortId,
+    })
+
+    return null
+  }
 }
 
 const getLikeCount = async (shortId) => {
@@ -77,7 +153,12 @@ const hasLiked = async (shortId, userId) => {
 const likeShort = async (shortId) => {
   const user = await getCurrentUser()
 
-  if (!user) throw new Error('You must sign in to like a Short.')
+  if (!user) {
+    throw new Error('You must sign in to like a Short.')
+  }
+
+  const short = await getShortDetails(shortId)
+  const alreadyLiked = await hasLiked(shortId, user.id)
 
   const { error } = await supabase
     .from(LIKES_TABLE)
@@ -94,13 +175,26 @@ const likeShort = async (shortId) => {
 
   if (error) throw error
 
+  if (!alreadyLiked) {
+    await sendShortNotification({
+      recipientId: short.user_id,
+      actorId: user.id,
+      type: 'like',
+      title: 'New like on your Short',
+      body: `Someone liked your Short: ${short.title || 'Untitled Short'}`,
+      shortId,
+    })
+  }
+
   return getLikeCount(shortId)
 }
 
 const unlikeShort = async (shortId) => {
   const user = await getCurrentUser()
 
-  if (!user) throw new Error('You must sign in to unlike a Short.')
+  if (!user) {
+    throw new Error('You must sign in to unlike a Short.')
+  }
 
   const { error } = await supabase
     .from(LIKES_TABLE)
@@ -116,7 +210,9 @@ const unlikeShort = async (shortId) => {
 const toggleLike = async (shortId) => {
   const user = await getCurrentUser()
 
-  if (!user) throw new Error('You must sign in to like a Short.')
+  if (!user) {
+    throw new Error('You must sign in to like a Short.')
+  }
 
   const liked = await hasLiked(shortId, user.id)
 
@@ -158,7 +254,6 @@ const getComments = async (shortId) => {
   if (comments.length === 0) return []
 
   const user = await getCurrentUser()
-
   const commentIds = comments.map((comment) => comment.id)
 
   const userIds = [
@@ -212,13 +307,28 @@ const getComments = async (shortId) => {
 const addComment = async (shortId, content) => {
   const user = await getCurrentUser()
 
-  if (!user) throw new Error('You must sign in to comment.')
+  if (!user) {
+    throw new Error('You must sign in to comment.')
+  }
 
   const cleanContent = String(content ?? '').trim()
 
   if (!cleanContent) {
     throw new Error('Comment cannot be empty.')
   }
+
+  console.log('[socialService] addComment called:', {
+    shortId,
+    userId: user.id,
+  })
+
+  const short = await getShortDetails(shortId)
+
+  console.log('[socialService] Short owner resolved:', {
+    shortId: short.id,
+    ownerId: short.user_id,
+    commenterId: user.id,
+  })
 
   const { data, error } = await supabase
     .from(COMMENTS_TABLE)
@@ -232,13 +342,26 @@ const addComment = async (shortId, content) => {
 
   if (error) throw error
 
+  console.log('[socialService] Comment inserted:', data?.id)
+
+  await sendShortNotification({
+    recipientId: short.user_id,
+    actorId: user.id,
+    type: 'comment',
+    title: 'New comment on your Short',
+    body: `Someone commented on your Short: ${short.title || 'Untitled Short'}`,
+    shortId,
+  })
+
   const { data: profile, error: profileError } = await supabase
     .from(PROFILES_TABLE)
     .select('id, username, display_name, avatar_url')
     .eq('id', user.id)
     .maybeSingle()
 
-  if (profileError) throw profileError
+  if (profileError) {
+    console.error('[socialService] Comment profile lookup error:', profileError)
+  }
 
   return {
     ...data,
@@ -300,7 +423,9 @@ const toggleCommentLike = async (commentId) => {
 const deleteComment = async (commentId) => {
   const user = await getCurrentUser()
 
-  if (!user) throw new Error('You must sign in to delete a comment.')
+  if (!user) {
+    throw new Error('You must sign in to delete a comment.')
+  }
 
   const { error } = await supabase
     .from(COMMENTS_TABLE)
@@ -316,7 +441,9 @@ const deleteComment = async (commentId) => {
 const updateComment = async (commentId, content) => {
   const user = await getCurrentUser()
 
-  if (!user) throw new Error('You must sign in to edit a comment.')
+  if (!user) {
+    throw new Error('You must sign in to edit a comment.')
+  }
 
   const cleanContent = String(content ?? '').trim()
 
