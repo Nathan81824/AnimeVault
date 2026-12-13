@@ -3,66 +3,84 @@ import { supabase } from '../../lib/supabase'
 
 const ANILIST_API = 'https://graphql.anilist.co'
 
+const TABLES = {
+  progress: 'anime_watch_progress',
+  reviews: 'anime_reviews',
+  achievements: 'anime_achievements',
+  parties: 'watch_parties',
+  partyMembers: 'watch_party_members',
+  profiles: 'profiles',
+}
+
+const JOIN_PARTY_FUNCTION = 'animevault_join_watch_party_v1'
+
+const getErrorMessage = (error, fallback = 'Something went wrong.') =>
+  error?.message || (typeof error === 'string' ? error : fallback)
+
+const throwIfError = (error) => {
+  if (error) throw new Error(getErrorMessage(error))
+}
+
+const requireText = (value, fieldName) => {
+  const result = String(value ?? '').trim()
+
+  if (!result) {
+    throw new Error(`${fieldName} is required.`)
+  }
+
+  return result
+}
+
+const toPositiveNumber = (value, fallback = 0) => {
+  const number = Number(value)
+
+  return Number.isFinite(number) && number >= 0
+    ? number
+    : fallback
+}
+
+const toPositiveInteger = (value, fallback = 1) => {
+  const number = Math.floor(Number(value))
+
+  return Number.isInteger(number) && number >= 1
+    ? number
+    : fallback
+}
+
 const normalizeAnime = (anime) => {
   if (!anime) return null
 
   return {
     id: anime.id,
-    mal_id: anime.idMal,
+    mal_id: anime.idMal ?? null,
     title:
       anime.title?.english ||
       anime.title?.romaji ||
       anime.title?.native ||
       'Untitled',
-    titles: anime.title,
+    titles: anime.title || {},
     image:
       anime.coverImage?.extraLarge ||
       anime.coverImage?.large ||
       anime.coverImage?.medium ||
       '',
-    coverImage: anime.coverImage,
-    bannerImage: anime.bannerImage,
+    coverImage: anime.coverImage || null,
+    bannerImage: anime.bannerImage || null,
     description: anime.description || '',
     episodes: anime.episodes ?? null,
     status: anime.status || null,
     season: anime.season || null,
-    seasonYear: anime.seasonYear || null,
+    seasonYear: anime.seasonYear ?? null,
     score: anime.averageScore ?? null,
     averageScore: anime.averageScore ?? null,
     popularity: anime.popularity ?? null,
     genres: anime.genres || [],
     format: anime.format || null,
     url: anime.siteUrl || null,
+    trailer: anime.trailer || null,
+    studios: anime.studios?.nodes || [],
+    nextAiringEpisode: anime.nextAiringEpisode || null,
   }
-}
-
-const anilistRequest = async (query, variables = {}) => {
-  const response = await fetch(ANILIST_API, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({
-      query,
-      variables,
-    }),
-  })
-
-  const result = await response.json()
-
-  if (!response.ok) {
-    throw new Error(
-      result?.errors?.[0]?.message ||
-      'AniList request failed.'
-    )
-  }
-
-  if (result.errors?.length) {
-    throw new Error(result.errors[0].message)
-  }
-
-  return result.data
 }
 
 const ANIME_FIELDS = `
@@ -83,6 +101,23 @@ const ANIME_FIELDS = `
   genres
   format
   siteUrl
+  trailer {
+    id
+    site
+    thumbnail
+  }
+  studios(isMain: true) {
+    nodes {
+      id
+      name
+      siteUrl
+    }
+  }
+  nextAiringEpisode {
+    airingAt
+    timeUntilAiring
+    episode
+  }
   coverImage {
     extraLarge
     large
@@ -91,205 +126,51 @@ const ANIME_FIELDS = `
   bannerImage
 `
 
-export const searchAnime = async (
-  search,
-  options = {}
-) => {
-  const page = Math.max(1, Number(options.page) || 1)
-  const perPage = Math.min(
-    50,
-    Math.max(1, Number(options.perPage) || 20)
-  )
+const anilistRequest = async (query, variables = {}) => {
+  let response
 
-  const query = `
-    query ($search: String, $page: Int, $perPage: Int) {
-      Page(page: $page, perPage: $perPage) {
-        pageInfo {
-          currentPage
-          hasNextPage
-          total
-        }
-        media(
-          search: $search
-          type: ANIME
-          sort: SEARCH_MATCH
-        ) {
-          ${ANIME_FIELDS}
-        }
-      }
-    }
-  `
-
-  const data = await anilistRequest(query, {
-    search: String(search || '').trim() || undefined,
-    page,
-    perPage,
-  })
-
-  return {
-    results: (data.Page.media || []).map(normalizeAnime),
-    pageInfo: data.Page.pageInfo,
+  try {
+    response = await fetch(ANILIST_API, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ query, variables }),
+    })
+  } catch {
+    throw new Error('Unable to connect to AniList. Check your internet connection.')
   }
-}
 
-export const getPopularAnime = async (options = {}) => {
-  const page = Math.max(1, Number(options.page) || 1)
-  const perPage = Math.min(
-    50,
-    Math.max(1, Number(options.perPage) || 20)
-  )
+  let result
 
-  const query = `
-    query ($page: Int, $perPage: Int) {
-      Page(page: $page, perPage: $perPage) {
-        pageInfo {
-          currentPage
-          hasNextPage
-          total
-        }
-        media(
-          type: ANIME
-          sort: POPULARITY_DESC
-        ) {
-          ${ANIME_FIELDS}
-        }
-      }
-    }
-  `
-
-  const data = await anilistRequest(query, {
-    page,
-    perPage,
-  })
-
-  return {
-    results: (data.Page.media || []).map(normalizeAnime),
-    pageInfo: data.Page.pageInfo,
+  try {
+    result = await response.json()
+  } catch {
+    throw new Error('AniList returned an invalid response.')
   }
-}
 
-export const getTrendingAnime = async (options = {}) => {
-  const page = Math.max(1, Number(options.page) || 1)
-  const perPage = Math.min(
-    50,
-    Math.max(1, Number(options.perPage) || 20)
-  )
-
-  const query = `
-    query ($page: Int, $perPage: Int) {
-      Page(page: $page, perPage: $perPage) {
-        pageInfo {
-          currentPage
-          hasNextPage
-          total
-        }
-        media(
-          type: ANIME
-          sort: TRENDING_DESC
-        ) {
-          ${ANIME_FIELDS}
-        }
-      }
-    }
-  `
-
-  const data = await anilistRequest(query, {
-    page,
-    perPage,
-  })
-
-  return {
-    results: (data.Page.media || []).map(normalizeAnime),
-    pageInfo: data.Page.pageInfo,
+  if (!response.ok || result.errors?.length) {
+    throw new Error(
+      result.errors?.[0]?.message ||
+      `AniList request failed (${response.status}).`
+    )
   }
-}
 
-export const getAnimeById = async (id) => {
-  const query = `
-    query ($id: Int) {
-      Media(id: $id, type: ANIME) {
-        ${ANIME_FIELDS}
-      }
-    }
-  `
-
-  const data = await anilistRequest(query, {
-    id: Number(id),
-  })
-
-  return normalizeAnime(data.Media)
-}
-
-export const getAnimeRecommendations = async (
-  id,
-  options = {}
-) => {
-  const page = Math.max(1, Number(options.page) || 1)
-  const perPage = Math.min(
-    20,
-    Math.max(1, Number(options.perPage) || 10)
-  )
-
-  const query = `
-    query ($id: Int, $page: Int, $perPage: Int) {
-      Media(id: $id, type: ANIME) {
-        recommendations(
-          page: $page
-          perPage: $perPage
-          sort: RATING_DESC
-        ) {
-          pageInfo {
-            currentPage
-            hasNextPage
-            total
-          }
-          nodes {
-            mediaRecommendation {
-              ${ANIME_FIELDS}
-            }
-          }
-        }
-      }
-    }
-  `
-
-  const data = await anilistRequest(query, {
-    id: Number(id),
-    page,
-    perPage,
-  })
-
-  const recommendations =
-    data.Media?.recommendations
-
-  return {
-    results: (recommendations?.nodes || [])
-      .map((node) => normalizeAnime(node.mediaRecommendation))
-      .filter(Boolean),
-    pageInfo: recommendations?.pageInfo || null,
+  if (!result.data) {
+    throw new Error('AniList returned no data.')
   }
+
+  return result.data
 }
 
-
-const TABLES = {
-  progress: 'anime_watch_progress',
-  reviews: 'anime_reviews',
-  achievements: 'anime_achievements',
-  parties: 'watch_parties',
-  partyMembers: 'watch_party_members',
-  profiles: 'profiles',
-}
-
-const JOIN_PARTY_FUNCTION = 'animevault_join_watch_party_v1'
-
-const getErrorMessage = (error, fallback = 'Something went wrong.') =>
-  error?.message || (typeof error === 'string' ? error : fallback)
-
-const throwIfError = (error) => {
-  if (error) {
-    throw new Error(getErrorMessage(error))
-  }
-}
+const normalizePagination = (options = {}, maxPerPage = 50) => ({
+  page: Math.max(1, Math.floor(Number(options.page) || 1)),
+  perPage: Math.min(
+    maxPerPage,
+    Math.max(1, Math.floor(Number(options.perPage) || 20))
+  ),
+})
 
 const getCurrentUser = async () => {
   const { data, error } = await supabase.auth.getUser()
@@ -301,24 +182,6 @@ const getCurrentUser = async () => {
   }
 
   return data.user
-}
-
-const requireText = (value, fieldName) => {
-  const result = String(value ?? '').trim()
-
-  if (!result) {
-    throw new Error(`${fieldName} is required.`)
-  }
-
-  return result
-}
-
-const toPositiveNumber = (value, fallback = 0) => {
-  const number = Number(value)
-
-  return Number.isFinite(number) && number >= 0
-    ? number
-    : fallback
 }
 
 const generateInviteCode = () => {
@@ -349,9 +212,7 @@ const attachReviewProfiles = async (reviews) => {
     .select('id, username, display_name, avatar_url')
     .in('id', userIds)
 
-  if (error) {
-    return reviews
-  }
+  if (error) return reviews
 
   const profileMap = new Map(
     (profiles || []).map((profile) => [profile.id, profile])
@@ -387,9 +248,177 @@ const getPartyWithMembers = async (partyId) => {
 }
 
 const animeService = {
-  // ==========================================
+  // ANILIST
+
+  async searchAnime(search, options = {}) {
+    const { page, perPage } = normalizePagination(options)
+
+    const query = `
+      query ($search: String, $page: Int, $perPage: Int) {
+        Page(page: $page, perPage: $perPage) {
+          pageInfo {
+            currentPage
+            hasNextPage
+            total
+          }
+          media(
+            search: $search
+            type: ANIME
+            sort: SEARCH_MATCH
+          ) {
+            ${ANIME_FIELDS}
+          }
+        }
+      }
+    `
+
+    const data = await anilistRequest(query, {
+      search: String(search || '').trim() || undefined,
+      page,
+      perPage,
+    })
+
+    return {
+      results: (data.Page.media || []).map(normalizeAnime),
+      pageInfo: data.Page.pageInfo,
+    }
+  },
+
+  async getPopularAnime(options = {}) {
+    const { page, perPage } = normalizePagination(options)
+
+    const query = `
+      query ($page: Int, $perPage: Int) {
+        Page(page: $page, perPage: $perPage) {
+          pageInfo {
+            currentPage
+            hasNextPage
+            total
+          }
+          media(type: ANIME, sort: POPULARITY_DESC) {
+            ${ANIME_FIELDS}
+          }
+        }
+      }
+    `
+
+    const data = await anilistRequest(query, { page, perPage })
+
+    return {
+      results: (data.Page.media || []).map(normalizeAnime),
+      pageInfo: data.Page.pageInfo,
+    }
+  },
+
+  async getTrendingAnime(options = {}) {
+    const { page, perPage } = normalizePagination(options)
+
+    const query = `
+      query ($page: Int, $perPage: Int) {
+        Page(page: $page, perPage: $perPage) {
+          pageInfo {
+            currentPage
+            hasNextPage
+            total
+          }
+          media(type: ANIME, sort: TRENDING_DESC) {
+            ${ANIME_FIELDS}
+          }
+        }
+      }
+    `
+
+    const data = await anilistRequest(query, { page, perPage })
+
+    return {
+      results: (data.Page.media || []).map(normalizeAnime),
+      pageInfo: data.Page.pageInfo,
+    }
+  },
+
+  async getAnimeById(id) {
+    const animeId = Number(id)
+
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      throw new Error('A valid AniList anime ID is required.')
+    }
+
+    const query = `
+      query ($id: Int) {
+        Media(id: $id, type: ANIME) {
+          ${ANIME_FIELDS}
+        }
+      }
+    `
+
+    const data = await anilistRequest(query, { id: animeId })
+
+    return normalizeAnime(data.Media)
+  },
+
+  async getAnimeDetails(id) {
+    return this.getAnimeById(id)
+  },
+
+  async getAnimeByMalId(malId) {
+    const id = Number(malId)
+
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new Error('A valid MAL anime ID is required.')
+    }
+
+    const query = `
+      query ($idMal: Int) {
+        Media(idMal: $idMal, type: ANIME) {
+          ${ANIME_FIELDS}
+        }
+      }
+    `
+
+    const data = await anilistRequest(query, { idMal: id })
+
+    return normalizeAnime(data.Media)
+  },
+
+  async getAnimeRecommendations(id, options = {}) {
+    const { page, perPage } = normalizePagination(options, 20)
+
+    const query = `
+      query ($id: Int, $page: Int, $perPage: Int) {
+        Media(id: $id, type: ANIME) {
+          recommendations(page: $page, perPage: $perPage, sort: RATING_DESC) {
+            pageInfo {
+              currentPage
+              hasNextPage
+              total
+            }
+            nodes {
+              mediaRecommendation {
+                ${ANIME_FIELDS}
+              }
+            }
+          }
+        }
+      }
+    `
+
+    const data = await anilistRequest(query, {
+      id: Number(id),
+      page,
+      perPage,
+    })
+
+    const recommendations = data.Media?.recommendations
+
+    return {
+      results: (recommendations?.nodes || [])
+        .map((node) => normalizeAnime(node.mediaRecommendation))
+        .filter(Boolean),
+      pageInfo: recommendations?.pageInfo || null,
+    }
+  },
+
   // WATCH PROGRESS
-  // ==========================================
 
   async getWatchProgress() {
     const user = await getCurrentUser()
@@ -410,17 +439,7 @@ const animeService = {
 
     const animeId = requireText(progress.anime_id, 'Anime ID')
     const animeTitle = requireText(progress.anime_title, 'Anime title')
-
-    const episodeNumber = Math.floor(
-      Number(progress.episode_number ?? 1)
-    )
-
-    if (!Number.isInteger(episodeNumber) || episodeNumber < 1) {
-      throw new Error('Episode number must be at least 1.')
-    }
-
-    const positionSeconds = toPositiveNumber(progress.position_seconds)
-    const durationSeconds = toPositiveNumber(progress.duration_seconds)
+    const episodeNumber = toPositiveInteger(progress.episode_number)
 
     const payload = {
       user_id: user.id,
@@ -428,8 +447,8 @@ const animeService = {
       anime_title: animeTitle,
       anime_image: progress.anime_image || null,
       episode_number: episodeNumber,
-      position_seconds: positionSeconds,
-      duration_seconds: durationSeconds,
+      position_seconds: toPositiveNumber(progress.position_seconds),
+      duration_seconds: toPositiveNumber(progress.duration_seconds),
       completed: Boolean(progress.completed),
       updated_at: new Date().toISOString(),
     }
@@ -461,9 +480,7 @@ const animeService = {
     return true
   },
 
-  // ==========================================
-  // ANIME REVIEWS
-  // ==========================================
+  // REVIEWS
 
   async getAnimeReviews(animeId = null) {
     let query = supabase
@@ -489,7 +506,6 @@ const animeService = {
     const animeId = requireText(review.anime_id, 'Anime ID')
     const animeTitle = requireText(review.anime_title, 'Anime title')
     const reviewText = requireText(review.review, 'Review')
-
     const rating = Number(review.rating)
 
     if (!Number.isFinite(rating) || rating < 1 || rating > 10) {
@@ -509,25 +525,20 @@ const animeService = {
 
     const { data, error } = await supabase
       .from(TABLES.reviews)
-      .upsert(payload, {
-        onConflict: 'user_id,anime_id',
-      })
+      .upsert(payload, { onConflict: 'user_id,anime_id' })
       .select()
       .single()
 
     throwIfError(error)
 
-    const [reviewWithProfile] = await attachReviewProfiles([data])
+    const [withProfile] = await attachReviewProfiles([data])
 
-    return reviewWithProfile
+    return withProfile
   },
 
-  async updateAnimeReview(reviewId, updates) {
+  async updateAnimeReview(reviewId, updates = {}) {
     const user = await getCurrentUser()
-
-    const payload = {
-      updated_at: new Date().toISOString(),
-    }
+    const payload = { updated_at: new Date().toISOString() }
 
     if (updates.rating !== undefined) {
       const rating = Number(updates.rating)
@@ -557,9 +568,9 @@ const animeService = {
 
     throwIfError(error)
 
-    const [reviewWithProfile] = await attachReviewProfiles([data])
+    const [withProfile] = await attachReviewProfiles([data])
 
-    return reviewWithProfile
+    return withProfile
   },
 
   async deleteAnimeReview(reviewId) {
@@ -576,9 +587,7 @@ const animeService = {
     return true
   },
 
-  // ==========================================
   // ACHIEVEMENTS
-  // ==========================================
 
   async getAchievements() {
     const user = await getCurrentUser()
@@ -596,12 +605,10 @@ const animeService = {
 
   async unlockAchievement(achievement) {
     const user = await getCurrentUser()
-
     const achievementKey = requireText(
       achievement.achievement_key,
       'Achievement key'
     )
-
     const title = requireText(achievement.title, 'Achievement title')
 
     const payload = {
@@ -637,9 +644,7 @@ const animeService = {
     return existing
   },
 
-  // ==========================================
   // WATCH PARTIES
-  // ==========================================
 
   async getMyWatchParties() {
     const user = await getCurrentUser()
@@ -651,11 +656,9 @@ const animeService = {
 
     throwIfError(membershipsError)
 
-    const memberPartyIds = (memberships || []).map(
-      (membership) => membership.party_id
-    )
+    const memberIds = (memberships || []).map((item) => item.party_id)
 
-    const { data: hostedParties, error: hostedError } = await supabase
+    const { data: hosted, error: hostedError } = await supabase
       .from(TABLES.parties)
       .select('*')
       .eq('host_id', user.id)
@@ -663,27 +666,26 @@ const animeService = {
 
     throwIfError(hostedError)
 
-    let joinedParties = []
+    let joined = []
 
-    if (memberPartyIds.length) {
+    if (memberIds.length) {
       const { data, error } = await supabase
         .from(TABLES.parties)
         .select('*')
-        .in('id', memberPartyIds)
+        .in('id', memberIds)
         .order('created_at', { ascending: false })
 
       throwIfError(error)
-
-      joinedParties = data || []
+      joined = data || []
     }
 
-    const partiesMap = new Map()
+    const unique = new Map()
 
-    ;[...(hostedParties || []), ...joinedParties].forEach((party) => {
-      partiesMap.set(party.id, party)
+    ;[...(hosted || []), ...joined].forEach((party) => {
+      unique.set(party.id, party)
     })
 
-    return [...partiesMap.values()].sort(
+    return [...unique.values()].sort(
       (a, b) => new Date(b.created_at) - new Date(a.created_at)
     )
   },
@@ -691,22 +693,11 @@ const animeService = {
   async createWatchParty(party) {
     const user = await getCurrentUser()
 
-    const animeId = requireText(party.anime_id, 'Anime ID')
-    const animeTitle = requireText(party.anime_title, 'Anime title')
-
-    const episodeNumber = Math.floor(
-      Number(party.episode_number ?? 1)
-    )
-
-    if (!Number.isInteger(episodeNumber) || episodeNumber < 1) {
-      throw new Error('Episode number must be at least 1.')
-    }
-
     const payload = {
       host_id: user.id,
-      anime_id: animeId,
-      anime_title: animeTitle,
-      episode_number: episodeNumber,
+      anime_id: requireText(party.anime_id, 'Anime ID'),
+      anime_title: requireText(party.anime_title, 'Anime title'),
+      episode_number: toPositiveInteger(party.episode_number),
       invite_code: generateInviteCode(),
       status: 'waiting',
       current_position_seconds: 0,
@@ -721,10 +712,7 @@ const animeService = {
 
     throwIfError(error)
 
-    return {
-      ...data,
-      members: [],
-    }
+    return { ...data, members: [] }
   },
 
   async joinWatchParty(inviteCode) {
@@ -734,9 +722,7 @@ const animeService = {
 
     const { data: partyId, error } = await supabase.rpc(
       JOIN_PARTY_FUNCTION,
-      {
-        p_invite_code: code,
-      }
+      { p_invite_code: code }
     )
 
     throwIfError(error)
@@ -750,19 +736,15 @@ const animeService = {
 
   async getWatchParty(partyId) {
     await getCurrentUser()
-
     return getPartyWithMembers(partyId)
   },
 
-  async updateWatchParty(partyId, updates) {
+  async updateWatchParty(partyId, updates = {}) {
     const user = await getCurrentUser()
-
     const payload = {}
 
     if (updates.status !== undefined) {
-      const allowedStatuses = ['waiting', 'active', 'ended']
-
-      if (!allowedStatuses.includes(updates.status)) {
+      if (!['waiting', 'active', 'ended'].includes(updates.status)) {
         throw new Error('Invalid watch party status.')
       }
 
@@ -770,13 +752,7 @@ const animeService = {
     }
 
     if (updates.episode_number !== undefined) {
-      const episodeNumber = Math.floor(Number(updates.episode_number))
-
-      if (!Number.isInteger(episodeNumber) || episodeNumber < 1) {
-        throw new Error('Episode number must be at least 1.')
-      }
-
-      payload.episode_number = episodeNumber
+      payload.episode_number = toPositiveInteger(updates.episode_number)
     }
 
     if (updates.current_position_seconds !== undefined) {
@@ -790,10 +766,7 @@ const animeService = {
     }
 
     if (updates.anime_title !== undefined) {
-      payload.anime_title = requireText(
-        updates.anime_title,
-        'Anime title'
-      )
+      payload.anime_title = requireText(updates.anime_title, 'Anime title')
     }
 
     if (updates.anime_id !== undefined) {
@@ -841,7 +814,6 @@ const animeService = {
         .eq('host_id', user.id)
 
       throwIfError(error)
-
       return true
     }
 
@@ -852,9 +824,20 @@ const animeService = {
       .eq('user_id', user.id)
 
     throwIfError(error)
-
     return true
   },
 }
+
+// Compatibility named exports for existing imports.
+export const searchAnime = (...args) => animeService.searchAnime(...args)
+export const getPopularAnime = (...args) => animeService.getPopularAnime(...args)
+export const getTrendingAnime = (...args) => animeService.getTrendingAnime(...args)
+export const getAnimeById = (...args) => animeService.getAnimeById(...args)
+export const getAnimeDetails = (...args) => animeService.getAnimeDetails(...args)
+export const getAnimeByMalId = (...args) => animeService.getAnimeByMalId(...args)
+export const getAnimeRecommendations = (...args) =>
+  animeService.getAnimeRecommendations(...args)
+
+export { normalizeAnime }
 
 export default animeService

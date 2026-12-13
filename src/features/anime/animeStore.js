@@ -9,7 +9,7 @@ const getServiceMethod = (methodName) => {
   const method = animeService?.[methodName]
 
   if (typeof method !== 'function') {
-    throw new Error(`Anime service method "${methodName}" is not available.`)
+    throw new Error(`Anime service method "${methodName}" is unavailable.`)
   }
 
   return method
@@ -18,20 +18,25 @@ const getServiceMethod = (methodName) => {
 const updateById = (items, updatedItem) => {
   if (!updatedItem?.id) return items
 
-  const exists = items.some((item) => item.id === updatedItem.id)
+  const exists = items.some(
+    (item) => String(item.id) === String(updatedItem.id)
+  )
 
   return exists
     ? items.map((item) =>
-        item.id === updatedItem.id ? { ...item, ...updatedItem } : item
+        String(item.id) === String(updatedItem.id)
+          ? { ...item, ...updatedItem }
+          : item
       )
     : [updatedItem, ...items]
 }
 
 const updateByAnimeId = (items, updatedItem) => {
-  if (!updatedItem?.anime_id) return items
+  if (updatedItem?.anime_id == null) return items
 
   const exists = items.some(
-    (item) => String(item.anime_id) === String(updatedItem.anime_id)
+    (item) =>
+      String(item.anime_id) === String(updatedItem.anime_id)
   )
 
   return exists
@@ -44,9 +49,22 @@ const updateByAnimeId = (items, updatedItem) => {
 }
 
 const removeById = (items, id) =>
-  items.filter((item) => item.id !== id)
+  items.filter((item) => String(item.id) !== String(id))
 
-export const useAnimeStore = create((set, get) => ({
+const removeByAnimeId = (items, animeId) =>
+  items.filter(
+    (item) => String(item.anime_id) !== String(animeId)
+  )
+
+const initialLoading = {
+  progress: false,
+  reviews: false,
+  achievements: false,
+  parties: false,
+  action: false,
+}
+
+const initialState = {
   watchProgress: [],
   progressLoaded: false,
 
@@ -55,22 +73,20 @@ export const useAnimeStore = create((set, get) => ({
   watchParties: [],
   currentWatchParty: null,
 
-  loading: {
-    progress: false,
-    reviews: false,
-    achievements: false,
-    parties: false,
-    action: false,
-  },
+  loading: { ...initialLoading },
 
   error: null,
   message: null,
+}
+
+const useAnimeStore = create((set, get) => ({
+  ...initialState,
 
   setLoading: (key, value) =>
     set((state) => ({
       loading: {
         ...state.loading,
-        [key]: value,
+        [key]: Boolean(value),
       },
     })),
 
@@ -85,17 +101,15 @@ export const useAnimeStore = create((set, get) => ({
       message: null,
     }),
 
-  // ==========================================
   // WATCH PROGRESS
-  // ==========================================
 
   fetchWatchProgress: async () => {
     set({
       progressLoaded: false,
+      error: null,
     })
 
     get().setLoading('progress', true)
-    get().clearAnimeMessages()
 
     try {
       const data = await getServiceMethod('getWatchProgress')()
@@ -137,9 +151,8 @@ export const useAnimeStore = create((set, get) => ({
     get().clearAnimeMessages()
 
     try {
-      const savedProgress = await getServiceMethod(
-        'upsertWatchProgress'
-      )(progress)
+      const savedProgress =
+        await getServiceMethod('upsertWatchProgress')(progress)
 
       if (savedProgress) {
         set((state) => ({
@@ -168,7 +181,7 @@ export const useAnimeStore = create((set, get) => ({
   },
 
   removeWatchProgress: async (animeId) => {
-    if (!animeId) {
+    if (animeId == null || animeId === '') {
       return {
         success: false,
         error: 'An anime ID is required.',
@@ -182,15 +195,14 @@ export const useAnimeStore = create((set, get) => ({
       await getServiceMethod('deleteWatchProgress')(animeId)
 
       set((state) => ({
-        watchProgress: state.watchProgress.filter(
-          (item) => String(item.anime_id) !== String(animeId)
+        watchProgress: removeByAnimeId(
+          state.watchProgress,
+          animeId
         ),
         message: 'Watch progress removed.',
       }))
 
-      return {
-        success: true,
-      }
+      return { success: true }
     } catch (error) {
       get().setError(error)
 
@@ -203,16 +215,15 @@ export const useAnimeStore = create((set, get) => ({
     }
   },
 
-  // ==========================================
-  // ANIME REVIEWS
-  // ==========================================
+  // REVIEWS
 
   fetchReviews: async (animeId = null) => {
     get().setLoading('reviews', true)
     get().clearAnimeMessages()
 
     try {
-      const data = await getServiceMethod('getAnimeReviews')(animeId)
+      const data =
+        await getServiceMethod('getAnimeReviews')(animeId)
 
       set({
         reviews: Array.isArray(data) ? data : [],
@@ -235,7 +246,11 @@ export const useAnimeStore = create((set, get) => ({
   },
 
   createReview: async (review) => {
-    if (!review?.anime_id || !review?.rating || !review?.review?.trim()) {
+    if (
+      !review?.anime_id ||
+      !review?.rating ||
+      !review?.review?.trim()
+    ) {
       return {
         success: false,
         error: 'Anime, rating and review are required.',
@@ -246,7 +261,8 @@ export const useAnimeStore = create((set, get) => ({
     get().clearAnimeMessages()
 
     try {
-      const newReview = await getServiceMethod('createAnimeReview')(review)
+      const newReview =
+        await getServiceMethod('createAnimeReview')(review)
 
       if (newReview) {
         set((state) => ({
@@ -283,9 +299,11 @@ export const useAnimeStore = create((set, get) => ({
     get().clearAnimeMessages()
 
     try {
-      const updatedReview = await getServiceMethod(
-        'updateAnimeReview'
-      )(reviewId, updates)
+      const updatedReview =
+        await getServiceMethod('updateAnimeReview')(
+          reviewId,
+          updates
+        )
 
       if (updatedReview) {
         set((state) => ({
@@ -329,9 +347,7 @@ export const useAnimeStore = create((set, get) => ({
         message: 'Review deleted.',
       }))
 
-      return {
-        success: true,
-      }
+      return { success: true }
     } catch (error) {
       get().setError(error)
 
@@ -344,9 +360,7 @@ export const useAnimeStore = create((set, get) => ({
     }
   },
 
-  // ==========================================
   // ACHIEVEMENTS
-  // ==========================================
 
   fetchAchievements: async () => {
     get().setLoading('achievements', true)
@@ -387,13 +401,15 @@ export const useAnimeStore = create((set, get) => ({
     get().clearAnimeMessages()
 
     try {
-      const unlocked = await getServiceMethod('unlockAchievement')(
-        achievement
-      )
+      const unlocked =
+        await getServiceMethod('unlockAchievement')(achievement)
 
       if (unlocked) {
         set((state) => ({
-          achievements: updateById(state.achievements, unlocked),
+          achievements: updateById(
+            state.achievements,
+            unlocked
+          ),
           message: 'Achievement unlocked!',
         }))
       }
@@ -414,16 +430,15 @@ export const useAnimeStore = create((set, get) => ({
     }
   },
 
-  // ==========================================
   // WATCH PARTIES
-  // ==========================================
 
   fetchMyWatchParties: async () => {
     get().setLoading('parties', true)
     get().clearAnimeMessages()
 
     try {
-      const data = await getServiceMethod('getMyWatchParties')()
+      const data =
+        await getServiceMethod('getMyWatchParties')()
 
       set({
         watchParties: Array.isArray(data) ? data : [],
@@ -457,11 +472,15 @@ export const useAnimeStore = create((set, get) => ({
     get().clearAnimeMessages()
 
     try {
-      const newParty = await getServiceMethod('createWatchParty')(party)
+      const newParty =
+        await getServiceMethod('createWatchParty')(party)
 
       if (newParty) {
         set((state) => ({
-          watchParties: updateById(state.watchParties, newParty),
+          watchParties: updateById(
+            state.watchParties,
+            newParty
+          ),
           currentWatchParty: newParty,
           message: 'Watch party created.',
         }))
@@ -495,13 +514,17 @@ export const useAnimeStore = create((set, get) => ({
     get().clearAnimeMessages()
 
     try {
-      const party = await getServiceMethod('joinWatchParty')(
-        inviteCode.trim()
-      )
+      const party =
+        await getServiceMethod('joinWatchParty')(
+          inviteCode.trim()
+        )
 
       if (party) {
         set((state) => ({
-          watchParties: updateById(state.watchParties, party),
+          watchParties: updateById(
+            state.watchParties,
+            party
+          ),
           currentWatchParty: party,
           message: 'You joined the watch party.',
         }))
@@ -535,7 +558,8 @@ export const useAnimeStore = create((set, get) => ({
     get().clearAnimeMessages()
 
     try {
-      const party = await getServiceMethod('getWatchParty')(partyId)
+      const party =
+        await getServiceMethod('getWatchParty')(partyId)
 
       set({
         currentWatchParty: party || null,
@@ -569,17 +593,25 @@ export const useAnimeStore = create((set, get) => ({
     get().clearAnimeMessages()
 
     try {
-      const updatedParty = await getServiceMethod('updateWatchParty')(
-        partyId,
-        updates
-      )
+      const updatedParty =
+        await getServiceMethod('updateWatchParty')(
+          partyId,
+          updates
+        )
 
       if (updatedParty) {
         set((state) => ({
-          watchParties: updateById(state.watchParties, updatedParty),
+          watchParties: updateById(
+            state.watchParties,
+            updatedParty
+          ),
           currentWatchParty:
-            String(state.currentWatchParty?.id) === String(partyId)
-              ? { ...state.currentWatchParty, ...updatedParty }
+            String(state.currentWatchParty?.id) ===
+            String(partyId)
+              ? {
+                  ...state.currentWatchParty,
+                  ...updatedParty,
+                }
               : state.currentWatchParty,
           message: 'Watch party updated.',
         }))
@@ -616,17 +648,19 @@ export const useAnimeStore = create((set, get) => ({
       await getServiceMethod('leaveWatchParty')(partyId)
 
       set((state) => ({
-        watchParties: removeById(state.watchParties, partyId),
+        watchParties: removeById(
+          state.watchParties,
+          partyId
+        ),
         currentWatchParty:
-          String(state.currentWatchParty?.id) === String(partyId)
+          String(state.currentWatchParty?.id) ===
+          String(partyId)
             ? null
             : state.currentWatchParty,
         message: 'You left the watch party.',
       }))
 
-      return {
-        success: true,
-      }
+      return { success: true }
     } catch (error) {
       get().setError(error)
 
@@ -644,30 +678,12 @@ export const useAnimeStore = create((set, get) => ({
       currentWatchParty: null,
     }),
 
-  // ==========================================
-  // RESET STORE
-  // ==========================================
-
   resetAnimeStore: () =>
     set({
-      watchProgress: [],
-      progressLoaded: false,
-      reviews: [],
-      achievements: [],
-      watchParties: [],
-      currentWatchParty: null,
-
-      loading: {
-        progress: false,
-        reviews: false,
-        achievements: false,
-        parties: false,
-        action: false,
-      },
-
-      error: null,
-      message: null,
+      ...initialState,
+      loading: { ...initialLoading },
     }),
 }))
 
 export default useAnimeStore
+export { useAnimeStore }

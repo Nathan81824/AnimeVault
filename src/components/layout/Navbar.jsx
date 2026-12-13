@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   Search,
-  Music2,
-  Pause,
+  Menu,
   X,
   UserRound,
   Library,
@@ -31,9 +30,7 @@ import {
 import { useAuthStore } from '../../features/auth/authStore'
 import notificationService from '../../features/notifications/notificationService'
 import SearchBox from '../search/SearchBox'
-import seasonalMusicService from '../../features/music/services/seasonalMusicService'
-import musicProviderService from '../../features/music/services/musicProviderService'
-import seasonDetector from '../../features/music/utils/seasonDetector'
+import useSearchStore from '../../features/search/searchStore'
 
 const navLinks = [
   { name: 'Home', path: '/', icon: Home },
@@ -113,17 +110,13 @@ function Avatar({ avatarUrl, displayName, size = 'h-9 w-9' }) {
 }
 
 export default function Navbar() {
+  const [mobileOpen, setMobileOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [unreadCount, setUnreadCount] = useState(0)
   const [notifications, setNotifications] = useState([])
   const [notificationsLoading, setNotificationsLoading] = useState(false)
   const [notificationsError, setNotificationsError] = useState('')
-  const [musicPlaying, setMusicPlaying] = useState(false)
-  const [musicBusy, setMusicBusy] = useState(false)
-  const [musicTrack, setMusicTrack] = useState(null)
-  const [musicTracks, setMusicTracks] = useState([])
-  const [musicMessage, setMusicMessage] = useState('')
 
   const notificationRef = useRef(null)
   const profileRef = useRef(null)
@@ -133,50 +126,15 @@ export default function Navbar() {
   const loadNotificationsRef = useRef(null)
 
   const navigate = useNavigate()
+  const location = useLocation()
 
-  async function toggleNavbarMusic() {
-    if (musicBusy) return
-    setMusicMessage('')
+  const liveQuery = useSearchStore((state) => state.liveQuery)
+  const setLiveQuery = useSearchStore((state) => state.setLiveQuery)
 
-    if (musicPlaying) {
-      musicProviderService.pauseMusic()
-      setMusicPlaying(false)
-      return
-    }
-
-    setMusicBusy(true)
-    try {
-      if (musicTrack) {
-        if (typeof musicProviderService.resumeMusic === 'function') {
-          await musicProviderService.resumeMusic()
-        } else {
-          await musicProviderService.playTrack(musicTrack)
-        }
-        setMusicPlaying(true)
-        return
-      }
-
-      let tracks = musicTracks
-      if (!tracks.length) {
-        const result = await seasonalMusicService.fetchSeasonalMusic(new Date())
-        tracks = Array.isArray(result?.tracks) ? result.tracks : []
-        setMusicTracks(tracks)
-      }
-
-      const season = seasonDetector.detectSeason(new Date())
-      const track = tracks.find((item) => item?.previewUrl)
-      if (!track) throw new Error(`No playable ${season} music preview was found.`)
-
-      await musicProviderService.playTrack(track)
-      setMusicTrack(track)
-      setMusicPlaying(true)
-    } catch (error) {
-      setMusicMessage(error?.message || 'Seasonal music could not be started.')
-      console.error('[Navbar seasonal music]', error)
-    } finally {
-      setMusicBusy(false)
-    }
-  }
+  // Home shows live results while you type. Leaving Home ends that (and clears the box).
+  useEffect(() => {
+    if (location.pathname !== '/') setLiveQuery('')
+  }, [location.pathname, setLiveQuery])
 
   const user = useAuthStore((state) => state.user)
   const profile = useAuthStore((state) => state.profile)
@@ -255,6 +213,7 @@ export default function Navbar() {
   }, [user?.id, profile, fetchMyProfile])
 
   useEffect(() => {
+    setMobileOpen(false)
     setProfileOpen(false)
     setNotificationsOpen(false)
   }, [user?.id])
@@ -376,7 +335,19 @@ export default function Navbar() {
     }
   }, [notificationsOpen, loadNotifications])
 
+  useEffect(() => {
+    if (!mobileOpen) return
 
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false)
+      }
+    }
+
+    window.addEventListener('keydown', handleEscape)
+
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [mobileOpen])
 
   const displayName =
     profile?.displayName ||
@@ -402,6 +373,7 @@ export default function Navbar() {
   const channelPath = user?.id ? `/channel/${user.id}` : '/channel'
 
   const closeMenus = () => {
+    setMobileOpen(false)
     setProfileOpen(false)
     setNotificationsOpen(false)
   }
@@ -440,6 +412,7 @@ export default function Navbar() {
     await markNotificationRead(notification)
 
     setNotificationsOpen(false)
+    setMobileOpen(false)
 
     if (notification.link) {
       navigate(notification.link)
@@ -673,7 +646,7 @@ export default function Navbar() {
         </Link>
 
         <nav
-          className="ml-6 flex items-center gap-2"
+          className="ml-4 hidden items-center gap-1 md:flex"
           aria-label="Main navigation"
         >
           {navLinks.map(({ name, path }) => (
@@ -682,7 +655,7 @@ export default function Navbar() {
               to={path}
               end={path === '/'}
               className={({ isActive }) =>
-                `nv-link rounded-xl px-4 py-2.5 text-sm font-bold tracking-wide ${
+                `nv-link rounded-xl px-3.5 py-2 text-sm font-semibold ${
                   isActive ? 'is-active' : ''
                 }`
               }
@@ -693,43 +666,32 @@ export default function Navbar() {
         </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <button
-          type="button"
-          onClick={toggleNavbarMusic}
-          disabled={musicBusy}
-          aria-label={musicBusy ? 'Loading seasonal music' : musicPlaying ? 'Pause seasonal music' : 'Play seasonal music'}
-          aria-pressed={musicPlaying}
-          title={musicMessage || (musicTrack ? `${musicPlaying ? 'Pause' : 'Play'} seasonal music${musicTrack.title ? `: ${musicTrack.title}` : ''}` : `Play ${seasonDetector.detectSeason(new Date())} seasonal music`)}
-          className={`nv-icon-btn relative ${musicPlaying ? 'is-open text-orange-400' : ''} ${musicBusy ? 'animate-pulse opacity-60' : ''}`}
-        >
-          {musicPlaying ? <Pause size={19} /> : musicBusy ? <LoaderCircle size={19} className="animate-spin" /> : <Music2 size={19} />}
-        </button>
-
-        <div className="nv-search-wrap relative">
-            <button
-              type="button"
-              onClick={() => {
+          <div className="hidden lg:block">
+            <SearchBox
+              variant="navbar"
+              placeholder="Search Anime Vault"
+              initialValue={liveQuery}
+              onLiveChange={(query) =>
+                setLiveQuery(location.pathname === '/' ? query : '')
+              }
+              onSubmit={(query) => {
                 closeMenus()
-                navigate('/search')
+                navigate(`/search?q=${encodeURIComponent(query)}`)
               }}
-              aria-label="Open search"
-              title="Search Anime Vault"
-              className="nv-search"
-            >
-              <Search size={19} />
-            </button>
-
-            <div className="nv-search-popover">
-              <SearchBox
-                variant="navbar"
-                placeholder="Search Anime Vault"
-                onSubmit={(query) => {
-                  closeMenus()
-                  navigate(`/search?q=${encodeURIComponent(query)}`)
-                }}
-              />
-            </div>
+            />
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              closeMenus()
+              navigate('/search')
+            }}
+            aria-label="Search"
+            className="nv-search"
+          >
+            <Search size={19} />
+          </button>
 
           {user && (
             <div className="relative" ref={notificationRef}>
@@ -738,7 +700,8 @@ export default function Navbar() {
                 onClick={() => {
                   setNotificationsOpen((open) => !open)
                   setProfileOpen(false)
-                              }}
+                  setMobileOpen(false)
+                }}
                 aria-label={
                   unreadCount
                     ? `Notifications, ${unreadCount} unread`
@@ -887,9 +850,145 @@ export default function Navbar() {
             </Link>
           )}
 
-
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen((open) => !open)
+              setProfileOpen(false)
+              setNotificationsOpen(false)
+            }}
+            aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={mobileOpen}
+            className={`nv-icon-btn shrink-0 sm:hidden ${mobileOpen ? 'is-open' : ''}`}
+          >
+            {mobileOpen ? <X size={22} /> : <Menu size={22} />}
+          </button>
         </div>
       </div>
+
+      {mobileOpen && (
+        <>
+          <button
+            type="button"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileOpen(false)}
+            className="nv-scrim fixed inset-0 z-[998] sm:hidden"
+          />
+
+          <div className="nv-mobile-panel absolute left-0 right-0 top-full z-[999] max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain px-4 py-5 sm:hidden">
+            {user && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false)
+                  setNotificationsOpen(true)
+                }}
+                className="nv-row mb-3 flex w-full items-center justify-between rounded-xl px-3 py-3 text-sm font-semibold"
+              >
+                <span className="flex items-center gap-3">
+                  <Bell size={18} className="nv-accent" />
+                  Notifications
+                </span>
+
+                {unreadCount > 0 && (
+                  <span className="nv-count rounded-full px-2 py-0.5 text-xs font-black">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <nav className="flex flex-col gap-1" aria-label="Mobile navigation">
+              {navLinks.map(({ name, path, icon: Icon }) => (
+                <NavLink
+                  key={path}
+                  to={path}
+                  end={path === '/'}
+                  onClick={closeMenus}
+                  className={({ isActive }) =>
+                    `nv-link nv-link-mobile flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold ${
+                      isActive ? 'is-active' : ''
+                    }`
+                  }
+                >
+                  <Icon size={18} />
+                  {name}
+                </NavLink>
+              ))}
+            </nav>
+
+            <div className="nv-divider-t my-4" />
+
+            {user ? (
+              <>
+                <Link
+                  to={profilePath}
+                  onClick={closeMenus}
+                  className="nv-row flex items-center gap-3 rounded-xl p-3"
+                >
+                  <Avatar
+                    avatarUrl={avatarUrl}
+                    displayName={displayName}
+                    size="h-11 w-11"
+                  />
+
+                  <span className="min-w-0">
+                    <span className="block truncate font-bold">
+                      {displayName}
+                    </span>
+
+                    <span className="nv-accent block text-xs">
+                      View your profile
+                    </span>
+                  </span>
+                </Link>
+
+                <div className="mt-3 flex flex-col gap-1">
+                  {profileItems.map(({ label, path, icon: Icon }) => (
+                    <Link
+                      key={label}
+                      to={path}
+                      onClick={closeMenus}
+                      className="nv-menu-item flex items-center gap-3 rounded-xl px-3 py-3 text-sm"
+                    >
+                      <Icon size={18} />
+                      {label}
+                    </Link>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    disabled={isSubmitting}
+                    className="nv-menu-item nv-menu-item-danger flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm disabled:opacity-50"
+                  >
+                    <LogOut size={18} />
+                    Sign Out
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Link
+                  to="/login"
+                  onClick={closeMenus}
+                  className="nv-btn nv-btn-ghost rounded-xl px-4 py-3 text-center text-sm font-semibold"
+                >
+                  Sign In
+                </Link>
+
+                <Link
+                  to="/signup"
+                  onClick={closeMenus}
+                  className="nv-btn nv-btn-primary rounded-xl px-4 py-3 text-center text-sm font-bold"
+                >
+                  Create Account
+                </Link>
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       <style>{`
         /*
@@ -946,20 +1045,7 @@ export default function Navbar() {
         #site-navbar .nv-link {
           position: relative;
           color: var(--nv-muted);
-          border: 1px solid transparent;
-          transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
-        }
-
-        #site-navbar nav[aria-label="Main navigation"] .nv-link:hover {
-          border-color: var(--nv-border);
-          transform: translateY(-1px);
-        }
-
-        #site-navbar nav[aria-label="Main navigation"] .nv-link.is-active {
-          color: var(--nv-brand);
-          background-color: var(--nv-tint);
-          border-color: color-mix(in srgb, var(--nv-primary) 35%, transparent);
-          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nv-primary) 8%, transparent), 0 6px 20px -12px var(--nv-glow);
+          transition: color 180ms ease, background-color 180ms ease;
         }
 
         #site-navbar .nv-link:hover {
@@ -1052,32 +1138,9 @@ export default function Navbar() {
           background-color: var(--nv-hover);
         }
 
-        /* Search stays an icon until the user hovers or focuses it. */
-        #site-navbar .nv-search-wrap { display: inline-flex; align-items: center; }
-        #site-navbar .nv-search-popover {
-          position: absolute;
-          top: calc(100% + 0.55rem);
-          right: 0;
-          z-index: 160;
-          width: min(78vw, 320px);
-          opacity: 0;
-          visibility: hidden;
-          pointer-events: none;
-          transform: translateY(-5px) scale(0.98);
-          transform-origin: top right;
-          transition: opacity 160ms ease, transform 160ms ease, visibility 160ms ease;
-        }
-
-        #site-navbar .nv-search-wrap:hover .nv-search-popover,
-        #site-navbar .nv-search-wrap:focus-within .nv-search-popover {
-          opacity: 1;
-          visibility: visible;
-          pointer-events: auto;
-          transform: translateY(0) scale(1);
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          #site-navbar .nv-search-popover { transition: none; }
+        /* From 1024px the full SearchBox replaces this icon button. */
+        @media (min-width: 1024px) {
+          #site-navbar .nv-search { display: none; }
         }
 
         /* ---- Buttons ---- */

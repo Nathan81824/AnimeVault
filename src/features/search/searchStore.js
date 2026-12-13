@@ -16,6 +16,10 @@ export const useSearchStore = create(
     (set) => ({
       recentSearches: [],
 
+      // Not persisted (see partialize below): the text currently being typed on Home.
+      liveQuery: '',
+      setLiveQuery: (value) => set({ liveQuery: String(value ?? '').slice(0, 100) }),
+
       addRecentSearch: (query) => {
         const value = cleanQuery(query)
 

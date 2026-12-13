@@ -6,7 +6,7 @@ import {
   searchCreatorsList,
   searchShortsList,
   searchStudiosList,
-} from './searchService'
+} from '../services/searchService'
 
 export const SECTION_KEYS = ['anime', 'shorts', 'creators', 'characters', 'studios']
 
@@ -40,7 +40,8 @@ function mergeUnique(previous, next) {
   return [...previous, ...next.filter((item) => !seen.has(String(item.id)))]
 }
 
-export default function useSearchResults({ q, type, genre, sort }) {
+// `only` (optional, pass a stable array) limits which sections are fetched in "all" mode.
+export default function useSearchResults({ q, type, genre, sort, only }) {
   const [sections, setSections] = useState(emptySections)
   const controllerRef = useRef(null)
 
@@ -49,10 +50,14 @@ export default function useSearchResults({ q, type, genre, sort }) {
   const activeKeys = useMemo(() => {
     if (!hasQuery) return []
     if (genre) return ['anime']
-    if (type === 'all') return q.length >= 2 ? SECTION_KEYS : []
+    if (type === 'all') {
+      if (q.length < 2) return []
+
+      return only ? SECTION_KEYS.filter((key) => only.includes(key)) : SECTION_KEYS
+    }
 
     return q.length >= 2 ? [type] : []
-  }, [hasQuery, genre, type, q.length])
+  }, [hasQuery, genre, type, q.length, only])
 
   const pageSizes = type === 'all' && !genre ? PAGE_SIZE_ALL : PAGE_SIZE_SINGLE
 

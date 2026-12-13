@@ -19,6 +19,21 @@ const getClient = () => {
   return supabase
 }
 
+const normalizeProfile = (profile = {}) => ({
+  ...profile,
+  id: profile.id,
+  username: profile.username || '',
+  displayName: profile.display_name || profile.displayName || '',
+  display_name: profile.display_name || profile.displayName || '',
+  avatarUrl: profile.avatar_url || profile.avatarUrl || null,
+  avatar_url: profile.avatar_url || profile.avatarUrl || null,
+  bannerUrl: profile.banner_url || profile.bannerUrl || null,
+  banner_url: profile.banner_url || profile.bannerUrl || null,
+  favoriteAnime: profile.favorite_anime || profile.favoriteAnime || '',
+  bio: profile.bio || '',
+  website: profile.website || '',
+})
+
 const normalizeShort = (short) => {
   if (!short) return null
 
@@ -114,54 +129,61 @@ const countByShortId = (rows) => {
 const normalizeChannel = (channel, profile = {}) => {
   if (!channel) return null
 
+  const normalizedProfile = normalizeProfile(profile)
+
+  const avatarUrl =
+    channel.avatar_url ||
+    channel.avatarUrl ||
+    normalizedProfile.avatarUrl ||
+    null
+
+  const bannerUrl =
+    channel.banner_url ||
+    channel.bannerUrl ||
+    normalizedProfile.bannerUrl ||
+    null
+
+  const displayName =
+    channel.channel_name ||
+    normalizedProfile.displayName ||
+    normalizedProfile.username ||
+    'Anime Vault User'
+
+  const handle =
+    channel.handle ||
+    normalizedProfile.username ||
+    ''
+
+  const bio =
+    channel.description ||
+    normalizedProfile.bio ||
+    ''
+
   return {
     id: channel.user_id,
     userId: channel.user_id,
 
-    channelName:
-      channel.channel_name ||
-      profile.display_name ||
-      profile.username ||
-      'Anime Vault User',
+    channelName: displayName,
+    username: handle,
+    handle,
 
-    username:
-      channel.handle ||
-      profile.username ||
-      '',
+    displayName,
+    display_name: displayName,
 
-    handle: channel.handle || '',
+    avatarUrl,
+    avatar_url: avatarUrl,
 
-    displayName:
-      channel.channel_name ||
-      profile.display_name ||
-      profile.username ||
-      'Anime Vault User',
+    bannerUrl,
+    banner_url: bannerUrl,
 
-    avatarUrl:
-      channel.avatar_url ||
-      profile.avatar_url ||
-      null,
+    bio,
+    description: bio,
 
-    bannerUrl:
-      channel.banner_url ||
-      profile.banner_url ||
-      null,
-
-    bio:
-      channel.description ||
-      profile.bio ||
-      '',
-
-    description:
-      channel.description ||
-      profile.bio ||
-      '',
-
-    website: profile.website || '',
+    website: normalizedProfile.website || '',
 
     createdAt:
       channel.created_at ||
-      profile.created_at ||
+      normalizedProfile.created_at ||
       null,
 
     updatedAt: channel.updated_at || null,
@@ -173,24 +195,28 @@ const channelService = {
     try {
       const client = getClient()
 
-      const [channelsResult, subscriptionsResult, publishedShorts] =
-        await Promise.all([
-          client
-            .from(CHANNELS_TABLE)
-            .select('*')
-            .order('created_at', { ascending: false }),
+      const [
+        channelsResult,
+        subscriptionsResult,
+        publishedShorts,
+      ] = await Promise.all([
+        client
+          .from(CHANNELS_TABLE)
+          .select('*')
+          .order('created_at', { ascending: false }),
 
-          client
-            .from(SUBSCRIPTIONS_TABLE)
-            .select('creator_id'),
+        client
+          .from(SUBSCRIPTIONS_TABLE)
+          .select('creator_id'),
 
-          getPublishedShorts(client),
-        ])
+        getPublishedShorts(client),
+      ])
 
       if (channelsResult.error) throw channelsResult.error
       if (subscriptionsResult.error) throw subscriptionsResult.error
 
       const channels = channelsResult.data || []
+
       const channelIds = channels
         .map((channel) => channel.user_id)
         .filter(Boolean)
@@ -211,7 +237,7 @@ const channelService = {
       const profilesById = {}
 
       profiles.forEach((profile) => {
-        profilesById[profile.id] = profile
+        profilesById[profile.id] = normalizeProfile(profile)
       })
 
       const subscriberCounts = {}
@@ -315,8 +341,13 @@ const channelService = {
         throw new Error('This channel could not be found.')
       }
 
-      const profile = profileResult.data || {}
-      const channel = normalizeChannel(channelResult.data, profile)
+      const rawProfile = profileResult.data || {}
+      const profile = normalizeProfile(rawProfile)
+
+      const channel = normalizeChannel(
+        channelResult.data,
+        profile,
+      )
 
       let isSubscribed = false
 
@@ -369,6 +400,12 @@ const channelService = {
           profile: {
             ...profile,
             ...channel,
+
+            avatarUrl: channel.avatarUrl,
+            avatar_url: channel.avatarUrl,
+
+            bannerUrl: channel.bannerUrl,
+            banner_url: channel.bannerUrl,
           },
 
           channel,
@@ -563,5 +600,5 @@ const channelService = {
   },
 }
 
-export { normalizeShort, normalizeChannel }
+export { normalizeShort, normalizeChannel, normalizeProfile }
 export default channelService

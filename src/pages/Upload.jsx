@@ -1,5 +1,4 @@
-
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -21,15 +20,26 @@ import {
   Search,
   Check,
   Sparkles,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  ShieldCheck,
+  Info,
+  Circle,
 } from 'lucide-react'
 
 import { useAuthStore } from '../features/auth/authStore'
 import shortService from '../features/shorts/services/shortsService'
+import { searchAnimeList } from '../features/search/services/searchService'
 
 const MAX_VIDEO_SIZE = 100 * 1024 * 1024
 const MAX_IMAGE_SIZE = 15 * 1024 * 1024
+const MAX_THUMBNAIL_SIZE = 10 * 1024 * 1024
 const MAX_AUDIO_SIZE = 50 * 1024 * 1024
 const MAX_IMAGES = 30
+const MAX_TITLE = 120
+const MAX_CAPTION = 2200
 
 const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime']
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
@@ -44,7 +54,9 @@ const AUDIO_TYPES = [
   'audio/x-wav',
 ]
 
-const ANILIST_URL = 'https://graphql.anilist.co'
+/* -------------------------------------------------------------------------- */
+/*                                   Helpers                                  */
+/* -------------------------------------------------------------------------- */
 
 function parseHttpUrl(value) {
   if (!value?.trim()) return null
@@ -66,20 +78,28 @@ function parseHttpUrl(value) {
   }
 }
 
+/**
+ * kind: 'youtube' | 'tiktok' | 'direct' | 'link'
+ * linkOnly: platforms with no player we are allowed to control. The feed shows
+ *           a "Watch on ..." card for these instead of playing them.
+ */
 function getVideoSource(value) {
+  const empty = {
+    valid: false,
+    platform: null,
+    kind: null,
+    previewUrl: null,
+    canonicalUrl: null,
+    linkOnly: false,
+  }
+
   const url = parseHttpUrl(value)
 
-  if (!url) {
-    return {
-      valid: false,
-      platform: null,
-      embedUrl: null,
-      canonicalUrl: null,
-    }
-  }
+  if (!url) return empty
 
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
   const parts = url.pathname.split('/').filter(Boolean)
+  const base = { ...empty, valid: true, canonicalUrl: url.href }
 
   if (
     host === 'youtu.be' ||
@@ -94,36 +114,48 @@ function getVideoSource(value) {
 
     if (id && /^[a-zA-Z0-9_-]{11}$/.test(id)) {
       return {
-        valid: true,
+        ...base,
         platform: 'YouTube',
-        embedUrl: `https://www.youtube-nocookie.com/embed/${id}?playsinline=1&rel=0`,
-        canonicalUrl: url.href,
+        kind: 'youtube',
+        // Same player settings as the Shorts feed: YouTube's own controls are off.
+        previewUrl: `https://www.youtube-nocookie.com/embed/${id}?playsinline=1&controls=0&rel=0&enablejsapi=1&autoplay=1&mute=1&loop=1&playlist=${id}&modestbranding=1&iv_load_policy=3&origin=${encodeURIComponent(window.location.origin)}`,
       }
     }
   }
 
   if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
-    const id = url.pathname.match(/\/video\/(\d+)/)?.[1]
+    const id = url.pathname.match(/\/(?:video|v1|v2)\/(\d{8,25})/)?.[1]
 
-    return {
-      valid: true,
-      platform: 'TikTok',
-      embedUrl: id ? `https://www.tiktok.com/player/v1/${id}` : null,
-      canonicalUrl: url.href,
+    if (id) {
+      return {
+        ...base,
+        platform: 'TikTok',
+        kind: 'tiktok',
+        // TikTok's official player with its own buttons switched off.
+        previewUrl: `https://www.tiktok.com/player/v1/${id}?${new URLSearchParams({
+          autoplay: '1',
+          muted: '1',
+          loop: '1',
+          controls: '0',
+          progress_bar: '0',
+          play_button: '0',
+          volume_control: '0',
+          fullscreen_button: '0',
+          timestamp: '0',
+          closed_caption: '0',
+          description: '0',
+          music_info: '0',
+          rel: '0',
+          native_context_menu: '0',
+        }).toString()}`,
+      }
     }
+
+    return { ...base, platform: 'TikTok', kind: 'link', linkOnly: true }
   }
 
   if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
-    const match = url.pathname.match(/^\/(reel|reels|p|tv)\/([^/]+)/)
-
-    return {
-      valid: true,
-      platform: 'Instagram',
-      embedUrl: match
-        ? `https://www.instagram.com/${match[1]}/${match[2]}/embed`
-        : null,
-      canonicalUrl: url.href,
-    }
+    return { ...base, platform: 'Instagram', kind: 'link', linkOnly: true }
   }
 
   if (
@@ -131,12 +163,7 @@ function getVideoSource(value) {
     host.endsWith('.facebook.com') ||
     host === 'fb.watch'
   ) {
-    return {
-      valid: true,
-      platform: 'Facebook',
-      embedUrl: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false`,
-      canonicalUrl: url.href,
-    }
+    return { ...base, platform: 'Facebook', kind: 'link', linkOnly: true }
   }
 
   if (
@@ -145,29 +172,14 @@ function getVideoSource(value) {
     host === 'twitter.com' ||
     host.endsWith('.twitter.com')
   ) {
-    return {
-      valid: true,
-      platform: 'X',
-      embedUrl: null,
-      canonicalUrl: url.href,
-    }
+    return { ...base, platform: 'X', kind: 'link', linkOnly: true }
   }
 
   if (/\.(mp4|webm|mov|m4v|ogv)$/i.test(url.pathname)) {
-    return {
-      valid: true,
-      platform: 'Direct video',
-      embedUrl: null,
-      canonicalUrl: url.href,
-    }
+    return { ...base, platform: 'Direct video', kind: 'direct' }
   }
 
-  return {
-    valid: true,
-    platform: 'External link',
-    embedUrl: null,
-    canonicalUrl: url.href,
-  }
+  return { ...base, platform: 'External link', kind: 'link' }
 }
 
 function formatDuration(seconds) {
@@ -223,14 +235,167 @@ function getMinimumDateTime() {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
 }
 
-function getAnimeTitle(anime) {
+function focusField(id) {
+  window.requestAnimationFrame(() => {
+    const element = document.getElementById(id)
+
+    if (element) {
+      element.focus({ preventScroll: true })
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  })
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                Small pieces                                */
+/* -------------------------------------------------------------------------- */
+
+function Section({ step, title, description, children }) {
   return (
-    anime?.title?.english ||
-    anime?.title?.romaji ||
-    anime?.title?.native ||
-    'Unknown anime'
+    <section className="up-card" aria-labelledby={`up-step-${step}`}>
+      <header className="up-card-header">
+        <span className="up-step" aria-hidden="true">{step}</span>
+        <div>
+          <h2 id={`up-step-${step}`} className="up-card-title">{title}</h2>
+          {description && <p className="up-card-desc">{description}</p>}
+        </div>
+      </header>
+
+      {children}
+    </section>
   )
 }
+
+function FieldError({ id, message }) {
+  if (!message) return null
+
+  return (
+    <p id={id} className="up-field-error" role="alert">
+      <AlertCircle size={14} aria-hidden="true" /> {message}
+    </p>
+  )
+}
+
+/**
+ * One preview player for every source, with Anime Vault's own controls.
+ * Embedded players (YouTube, TikTok) are driven through their official
+ * message interfaces; their own controls are switched off in the URL.
+ */
+function PreviewPlayer({ kind, src, poster }) {
+  const videoRef = useRef(null)
+  const iframeRef = useRef(null)
+
+  const [playing, setPlaying] = useState(true)
+  const [muted, setMuted] = useState(true)
+
+  const isEmbed = kind === 'youtube' || kind === 'tiktok'
+
+  const sendCommand = (command) => {
+    const frame = iframeRef.current?.contentWindow
+    if (!frame) return
+
+    if (kind === 'youtube') {
+      const names = {
+        play: 'playVideo',
+        pause: 'pauseVideo',
+        mute: 'mute',
+        unMute: 'unMute',
+      }
+
+      frame.postMessage(
+        JSON.stringify({ event: 'command', func: names[command], args: [] }),
+        'https://www.youtube-nocookie.com',
+      )
+    } else {
+      frame.postMessage({ type: command, 'x-tiktok-player': true }, '*')
+    }
+  }
+
+  const togglePlay = () => {
+    if (isEmbed) {
+      sendCommand(playing ? 'pause' : 'play')
+      setPlaying((current) => !current)
+      return
+    }
+
+    const video = videoRef.current
+    if (!video) return
+
+    if (video.paused) video.play().catch(() => {})
+    else video.pause()
+  }
+
+  const toggleMute = () => {
+    const next = !muted
+
+    setMuted(next)
+
+    if (isEmbed) sendCommand(next ? 'mute' : 'unMute')
+    else if (videoRef.current) videoRef.current.muted = next
+  }
+
+  return (
+    <div className="up-player">
+      {isEmbed ? (
+        <iframe
+          ref={iframeRef}
+          src={src}
+          title="Video preview"
+          className="up-player-media up-player-iframe"
+          allow="autoplay; encrypted-media; fullscreen"
+          referrerPolicy="strict-origin-when-cross-origin"
+        />
+      ) : (
+        <video
+          ref={videoRef}
+          src={src}
+          poster={poster || undefined}
+          className="up-player-media"
+          autoPlay
+          loop
+          muted
+          playsInline
+          controls={false}
+          disablePictureInPicture
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onClick={togglePlay}
+        />
+      )}
+
+      <button
+        type="button"
+        onClick={togglePlay}
+        aria-label={playing ? 'Pause preview' : 'Play preview'}
+        className={`up-player-btn up-player-play ${playing ? '' : 'is-visible'}`}
+      >
+        {playing ? (
+          <Pause size={24} fill="currentColor" aria-hidden="true" />
+        ) : (
+          <Play size={24} fill="currentColor" aria-hidden="true" />
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={toggleMute}
+        aria-label={muted ? 'Unmute preview' : 'Mute preview'}
+        aria-pressed={!muted}
+        className="up-player-btn up-player-mute"
+      >
+        {muted ? (
+          <VolumeX size={18} aria-hidden="true" />
+        ) : (
+          <Volume2 size={18} aria-hidden="true" />
+        )}
+      </button>
+    </div>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                    Page                                    */
+/* -------------------------------------------------------------------------- */
 
 export default function Upload() {
   const navigate = useNavigate()
@@ -243,9 +408,12 @@ export default function Upload() {
   const [videoFile, setVideoFile] = useState(null)
   const [videoPreview, setVideoPreview] = useState('')
   const [videoDuration, setVideoDuration] = useState(null)
+  const [dragActive, setDragActive] = useState(false)
+
+  const [thumbnailFile, setThumbnailFile] = useState(null)
+  const [thumbnailPreview, setThumbnailPreview] = useState('')
 
   const [videoUrl, setVideoUrl] = useState('')
-  const [videoSource, setVideoSource] = useState(null)
 
   const [images, setImages] = useState([])
   const [imageDurations, setImageDurations] = useState([])
@@ -255,21 +423,37 @@ export default function Upload() {
   const [totalDuration, setTotalDuration] = useState(30)
 
   const [scheduledAt, setScheduledAt] = useState('')
-  const [localError, setLocalError] = useState('')
+  const [rightsConfirmed, setRightsConfirmed] = useState(false)
+
+  const [error, setError] = useState(null) // { field, message }
   const [action, setAction] = useState('')
 
   // Anime recognition
+  const [animeQuery, setAnimeQuery] = useState('')
   const [animeMatches, setAnimeMatches] = useState([])
   const [selectedAnime, setSelectedAnime] = useState(null)
   const [animeLoading, setAnimeLoading] = useState(false)
   const [animeMessage, setAnimeMessage] = useState('')
 
   const videoInputRef = useRef(null)
+  const thumbnailInputRef = useRef(null)
   const imageInputRef = useRef(null)
   const audioInputRef = useRef(null)
   const objectUrlsRef = useRef(new Set())
 
   const busy = Boolean(action)
+
+  const videoSource = useMemo(
+    () => (videoUrl.trim() ? getVideoSource(videoUrl) : null),
+    [videoUrl],
+  )
+
+  const pictureDuration = imageDurations.reduce(
+    (total, duration) => total + Number(duration || 0),
+    0,
+  )
+
+  const clearError = useCallback(() => setError(null), [])
 
   const createObjectUrl = (file) => {
     const url = URL.createObjectURL(file)
@@ -285,126 +469,103 @@ export default function Upload() {
   }
 
   useEffect(() => {
+    const urls = objectUrlsRef.current
+
     return () => {
-      objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
-      objectUrlsRef.current.clear()
+      urls.forEach((url) => URL.revokeObjectURL(url))
+      urls.clear()
     }
   }, [])
 
-  // Automatically search AniList when title or caption changes.
+  // Warn before leaving while an upload is in progress.
   useEffect(() => {
-    const searchText = title.trim() || caption.trim().slice(0, 100)
+    if (!busy) return undefined
 
-    setSelectedAnime(null)
+    const handleBeforeUnload = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [busy])
+
+  // Suggest anime from the title (or whatever the creator types in the anime box).
+  // The selection is kept while the title changes; matches refresh in the background.
+  useEffect(() => {
+    const searchText =
+      animeQuery.trim() || title.trim() || caption.trim().slice(0, 100)
+
     setAnimeMatches([])
     setAnimeMessage('')
 
     if (searchText.length < 3) {
       setAnimeLoading(false)
-      return
+      return undefined
     }
 
     const controller = new AbortController()
 
-    const timeout = setTimeout(async () => {
+    const timeout = window.setTimeout(async () => {
       setAnimeLoading(true)
 
       try {
-        const query = `
-          query ($search: String) {
-            Page(perPage: 8) {
-              media(search: $search, type: ANIME) {
-                id
-                title {
-                  english
-                  romaji
-                  native
-                }
-                coverImage {
-                  medium
-                  large
-                }
-                seasonYear
-                format
-              }
-            }
-          }
-        `
-
-        const response = await fetch(ANILIST_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            query,
-            variables: { search: searchText },
-          }),
+        const result = await searchAnimeList({
+          q: searchText,
+          sort: 'relevance',
+          page: 1,
+          perPage: 8,
           signal: controller.signal,
         })
 
-        if (!response.ok) {
-          throw new Error('Anime search is temporarily unavailable.')
-        }
+        if (controller.signal.aborted) return
 
-        const result = await response.json()
-
-        if (result.errors?.length) {
-          throw new Error('AniList could not complete the anime search.')
-        }
-
-        const media = result.data?.Page?.media || []
-
-        setAnimeMatches(media)
+        setAnimeMatches(result.items)
         setAnimeMessage(
-          media.length
+          result.items.length
             ? 'Select the anime featured in your Short.'
             : 'No matching anime found. You can still publish your Short.',
         )
-      } catch (error) {
-        if (error.name !== 'AbortError') {
+      } catch (searchError) {
+        if (searchError?.name !== 'AbortError') {
           setAnimeMessage(
-            'Anime recognition is unavailable right now. You can still continue.',
+            'Anime search is unavailable right now. You can still continue.',
           )
         }
       } finally {
-        if (!controller.signal.aborted) {
-          setAnimeLoading(false)
-        }
+        if (!controller.signal.aborted) setAnimeLoading(false)
       }
     }, 550)
 
     return () => {
-      clearTimeout(timeout)
+      window.clearTimeout(timeout)
       controller.abort()
     }
-  }, [title, caption])
+  }, [title, caption, animeQuery])
+
+  /* ------------------------------- Media -------------------------------- */
 
   const switchMode = (nextMode) => {
     if (busy) return
 
     setMode(nextMode)
-    setLocalError('')
+    clearError()
   }
 
-  const handleVideoChange = async (event) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-
+  const handleVideoFile = async (file) => {
     if (!file) return
 
     if (!VIDEO_TYPES.includes(file.type)) {
-      setLocalError('Choose an MP4, WebM, or MOV video.')
+      setError({ field: 'up-video', message: 'Choose an MP4, WebM or MOV video.' })
       return
     }
 
     if (file.size > MAX_VIDEO_SIZE) {
-      setLocalError('Your video must be smaller than 100 MB.')
+      setError({ field: 'up-video', message: 'Your video must be smaller than 100 MB.' })
       return
     }
 
-    setLocalError('')
+    clearError()
     setVideoDuration(null)
 
     const nextPreview = createObjectUrl(file)
@@ -416,11 +577,25 @@ export default function Upload() {
     })
 
     try {
-      const duration = await getMediaDuration(file)
-      setVideoDuration(duration)
-    } catch (err) {
-      setLocalError(err.message)
+      setVideoDuration(await getMediaDuration(file))
+    } catch (durationError) {
+      setError({ field: 'up-video', message: durationError.message })
     }
+  }
+
+  const handleVideoChange = (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    handleVideoFile(file)
+  }
+
+  const handleDrop = (event) => {
+    event.preventDefault()
+    setDragActive(false)
+
+    if (busy) return
+
+    handleVideoFile(event.dataTransfer.files?.[0])
   }
 
   const removeVideo = () => {
@@ -434,10 +609,38 @@ export default function Upload() {
     setVideoDuration(null)
   }
 
-  const handleVideoUrlChange = (value) => {
-    setVideoUrl(value)
-    setVideoSource(getVideoSource(value))
-    setLocalError('')
+  const handleThumbnailChange = (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+
+    if (!file) return
+
+    if (!IMAGE_TYPES.includes(file.type) || file.size > MAX_THUMBNAIL_SIZE) {
+      setError({
+        field: 'up-thumbnail',
+        message: 'Use a JPG, PNG, WebP or GIF thumbnail under 10 MB.',
+      })
+      return
+    }
+
+    clearError()
+
+    const nextPreview = createObjectUrl(file)
+    setThumbnailFile(file)
+
+    setThumbnailPreview((previous) => {
+      releaseObjectUrl(previous)
+      return nextPreview
+    })
+  }
+
+  const removeThumbnail = () => {
+    setThumbnailFile(null)
+
+    setThumbnailPreview((previous) => {
+      releaseObjectUrl(previous)
+      return ''
+    })
   }
 
   const handleImagesChange = (event) => {
@@ -447,18 +650,19 @@ export default function Upload() {
     if (!files.length) return
 
     if (images.length + files.length > MAX_IMAGES) {
-      setLocalError(`You can only add ${MAX_IMAGES} pictures.`)
+      setError({ field: 'up-images', message: `You can only add ${MAX_IMAGES} pictures.` })
       return
     }
 
     const invalid = files.find(
-      (file) =>
-        !IMAGE_TYPES.includes(file.type) ||
-        file.size > MAX_IMAGE_SIZE,
+      (file) => !IMAGE_TYPES.includes(file.type) || file.size > MAX_IMAGE_SIZE,
     )
 
     if (invalid) {
-      setLocalError('Use JPG, PNG, WebP, or GIF pictures under 15 MB each.')
+      setError({
+        field: 'up-images',
+        message: 'Use JPG, PNG, WebP or GIF pictures under 15 MB each.',
+      })
       return
     }
 
@@ -469,23 +673,15 @@ export default function Upload() {
     }))
 
     setImages((previous) => [...previous, ...additions])
-
-    setImageDurations((previous) => [
-      ...previous,
-      ...additions.map(() => 3),
-    ])
-
-    setLocalError('')
+    setImageDurations((previous) => [...previous, ...additions.map(() => 3)])
+    clearError()
   }
 
   const removeImage = (index) => {
     releaseObjectUrl(images[index]?.preview)
 
     setImages((previous) => previous.filter((_, i) => i !== index))
-
-    setImageDurations((previous) =>
-      previous.filter((_, i) => i !== index),
-    )
+    setImageDurations((previous) => previous.filter((_, i) => i !== index))
   }
 
   const moveImage = (index, direction) => {
@@ -493,23 +689,14 @@ export default function Upload() {
 
     if (target < 0 || target >= images.length) return
 
-    setImages((previous) => {
-      const updated = [...previous]
-      ;[updated[index], updated[target]] = [
-        updated[target],
-        updated[index],
-      ]
+    const swap = (list) => {
+      const updated = [...list]
+      ;[updated[index], updated[target]] = [updated[target], updated[index]]
       return updated
-    })
+    }
 
-    setImageDurations((previous) => {
-      const updated = [...previous]
-      ;[updated[index], updated[target]] = [
-        updated[target],
-        updated[index],
-      ]
-      return updated
-    })
+    setImages(swap)
+    setImageDurations(swap)
   }
 
   const handleAudioChange = async (event) => {
@@ -519,12 +706,12 @@ export default function Upload() {
     if (!file) return
 
     if (!AUDIO_TYPES.includes(file.type)) {
-      setLocalError('Choose a supported MP3, WAV, OGG, or AAC audio file.')
+      setError({ field: 'up-audio', message: 'Choose a supported MP3, WAV, OGG or AAC audio file.' })
       return
     }
 
     if (file.size > MAX_AUDIO_SIZE) {
-      setLocalError('Audio must be smaller than 50 MB.')
+      setError({ field: 'up-audio', message: 'Audio must be smaller than 50 MB.' })
       return
     }
 
@@ -538,9 +725,9 @@ export default function Upload() {
 
     try {
       setAudioDuration(await getMediaDuration(file))
-      setLocalError('')
-    } catch (err) {
-      setLocalError(err.message)
+      clearError()
+    } catch (durationError) {
+      setError({ field: 'up-audio', message: durationError.message })
     }
   }
 
@@ -555,42 +742,69 @@ export default function Upload() {
     setAudioDuration(null)
   }
 
-  const pictureDuration = imageDurations.reduce(
-    (total, duration) => total + Number(duration || 0),
-    0,
-  )
+  /* ------------------------------ Submitting ----------------------------- */
+
+  const hasMedia =
+    mode === 'video'
+      ? Boolean(videoFile)
+      : mode === 'link'
+        ? Boolean(videoSource?.valid)
+        : images.length > 0 && Boolean(audioFile)
+
+  const readyToPublish =
+    mode !== 'media' && hasMedia && Boolean(title.trim()) && rightsConfirmed
 
   const validate = (type) => {
-    if (!title.trim()) return 'Enter a title for your Short.'
-    if (title.trim().length > 120) return 'Keep the title under 120 characters.'
-    if (caption.trim().length > 2200) return 'Keep the caption under 2,200 characters.'
-
-    if (mode === 'video' && !videoFile) {
-      return 'Choose a video before continuing.'
-    }
-
-    if (mode === 'link' && !getVideoSource(videoUrl)?.valid) {
-      return 'Paste a valid video link.'
-    }
-
     if (mode === 'media') {
-      if (images.length === 0) return 'Add at least one picture.'
-      if (!audioFile) return 'Choose background music.'
+      if (images.length === 0) return { field: 'up-images', message: 'Add at least one picture.' }
+      if (!audioFile) return { field: 'up-audio', message: 'Choose background music.' }
 
       if (pictureDuration > totalDuration) {
-        return 'The combined picture durations exceed the total video duration.'
+        return {
+          field: 'up-duration',
+          message: 'The combined picture durations exceed the total video duration.',
+        }
       }
 
-      return 'Picture and music uploads need a video-rendering feature before they can be published. Your selections are ready, but this feature is not connected yet.'
+      return {
+        field: 'up-images',
+        message:
+          'Picture and music uploads need a video-rendering feature before they can be published. Your selections are ready, but this feature is not connected yet.',
+      }
+    }
+
+    if (mode === 'video' && !videoFile) {
+      return { field: 'up-video', message: 'Choose a video before continuing.' }
+    }
+
+    if (mode === 'link' && !getVideoSource(videoUrl).valid) {
+      return { field: 'up-link', message: 'Paste a valid video link.' }
+    }
+
+    if (!title.trim()) return { field: 'up-title', message: 'Enter a title for your Short.' }
+
+    if (title.trim().length > MAX_TITLE) {
+      return { field: 'up-title', message: `Keep the title under ${MAX_TITLE} characters.` }
+    }
+
+    if (caption.trim().length > MAX_CAPTION) {
+      return { field: 'up-caption', message: 'Keep the caption under 2,200 characters.' }
+    }
+
+    if (type !== 'draft' && !rightsConfirmed) {
+      return {
+        field: 'up-rights',
+        message: 'Confirm that you own this video or have permission to share it.',
+      }
     }
 
     if (type === 'schedule') {
       if (!scheduledAt) {
-        return 'Choose a date and time to schedule your Short.'
+        return { field: 'up-schedule', message: 'Choose a date and time to schedule your Short.' }
       }
 
       if (new Date(scheduledAt).getTime() <= Date.now()) {
-        return 'Choose a future date and time.'
+        return { field: 'up-schedule', message: 'Choose a future date and time.' }
       }
     }
 
@@ -601,18 +815,17 @@ export default function Upload() {
     if (busy) return
 
     if (!user) {
-      navigate('/login', {
-        state: { from: { pathname: '/upload' } },
-      })
+      navigate('/login', { state: { from: { pathname: '/upload' } } })
       return
     }
 
-    setLocalError('')
+    clearError()
 
-    const validationError = validate(type)
+    const problem = validate(type)
 
-    if (validationError) {
-      setLocalError(validationError)
+    if (problem) {
+      setError(problem)
+      focusField(problem.field)
       return
     }
 
@@ -624,20 +837,20 @@ export default function Upload() {
       const anime = selectedAnime
         ? {
             id: selectedAnime.id,
-            title: getAnimeTitle(selectedAnime),
-            coverImage:
-              selectedAnime.coverImage?.large ||
-              selectedAnime.coverImage?.medium ||
-              null,
+            title: selectedAnime.title,
+            coverImage: selectedAnime.image || null,
           }
         : null
+
+      const status = type === 'publish' ? 'published' : 'draft'
 
       if (mode === 'video') {
         result = await shortService.createShort({
           video: videoFile,
+          thumbnail: thumbnailFile,
           title: title.trim(),
           caption: caption.trim(),
-          status: type === 'publish' ? 'published' : 'draft',
+          status,
           anime,
         })
       } else if (mode === 'link') {
@@ -647,7 +860,7 @@ export default function Upload() {
           url: source.canonicalUrl,
           title: title.trim(),
           caption: caption.trim(),
-          status: type === 'publish' ? 'published' : 'draft',
+          status,
           anime,
         })
       }
@@ -671,9 +884,7 @@ export default function Upload() {
         )
 
         if (!scheduleResult?.success) {
-          throw new Error(
-            scheduleResult?.error || 'The Short could not be scheduled.',
-          )
+          throw new Error(scheduleResult?.error || 'The Short could not be scheduled.')
         }
       }
 
@@ -685,812 +896,697 @@ export default function Upload() {
 
       navigate('/my-vault?tab=drafts', {
         replace: true,
-        state: {
-          message: messages[type],
-          activeTab: 'drafts',
-        },
+        state: { message: messages[type], activeTab: 'drafts' },
       })
-    } catch (err) {
-      setLocalError(err?.message || 'Something went wrong while saving.')
+    } catch (saveError) {
+      setError({
+        field: null,
+        message: saveError?.message || 'Something went wrong while saving.',
+      })
     } finally {
       setAction('')
     }
   }
 
+  /* -------------------------------- Render ------------------------------- */
+
+  const modes = [
+    { id: 'video', label: 'Upload video', icon: UploadIcon },
+    { id: 'link', label: 'Video link', icon: Link2 },
+    { id: 'media', label: 'Pictures + music', icon: ImagePlus, soon: true },
+  ]
+
+  const checklist = [
+    { label: 'Video added', done: hasMedia && mode !== 'media' },
+    { label: 'Title written', done: Boolean(title.trim()) },
+    { label: 'Rights confirmed', done: rightsConfirmed },
+  ]
+
+  const timeZone =
+    typeof Intl !== 'undefined'
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone
+      : ''
+
   if (!user) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-vault-bg px-4 py-10 text-vault-text">
-        <section className="w-full max-w-md rounded-3xl border border-orange-500/20 bg-vault-surface p-7 text-center shadow-[0_20px_80px_rgba(0,0,0,0.35)] sm:p-9">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-orange-500/25 bg-orange-500/10 text-orange-400">
-            <Film size={30} />
-          </div>
+      <main className="up-page up-center">
+        <style>{styles}</style>
 
-          <p className="mt-6 text-xs font-bold tracking-[3px] text-orange-400">
-            ANIME VAULT CREATOR
-          </p>
-
-          <h1 className="mt-3 text-2xl font-black text-white sm:text-3xl">
-            Sign in to create a Short
-          </h1>
-
-          <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-vault-muted">
+        <section className="up-gate">
+          <span className="up-gate-icon"><Film size={30} aria-hidden="true" /></span>
+          <p className="up-eyebrow">Anime Vault Creator</p>
+          <h1 className="up-gate-title">Sign in to create a Short</h1>
+          <p className="up-muted">
             You can explore Anime Vault as a guest, but you need an account to
-            upload videos, save drafts, and publish Shorts.
+            upload videos, save drafts and publish Shorts.
           </p>
 
-          <div className="mt-7 grid gap-3">
-            <Link
-              to="/login"
-              state={{ from: { pathname: '/upload' } }}
-              className="flex items-center justify-center rounded-xl bg-orange-500 px-5 py-3.5 text-sm font-bold text-white transition duration-300 hover:bg-orange-400 hover:shadow-[0_8px_30px_rgba(249,115,22,0.2)]"
-            >
+          <div className="up-gate-actions">
+            <Link to="/login" state={{ from: { pathname: '/upload' } }} className="up-btn up-btn-primary">
               Sign in
             </Link>
-
-            <Link
-              to="/signup"
-              state={{ from: { pathname: '/upload' } }}
-              className="flex items-center justify-center rounded-xl border border-orange-500/30 bg-orange-500/10 px-5 py-3.5 text-sm font-bold text-orange-300 transition duration-300 hover:border-orange-400/60 hover:bg-orange-500/15"
-            >
+            <Link to="/signup" state={{ from: { pathname: '/upload' } }} className="up-btn up-btn-secondary">
               Create an account
             </Link>
           </div>
 
-          <Link
-            to="/shorts"
-            className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-vault-muted transition hover:text-white"
-          >
-            <ArrowLeft size={16} />
-            Back to Shorts
+          <Link to="/shorts" className="up-back">
+            <ArrowLeft size={16} aria-hidden="true" /> Back to Shorts
           </Link>
         </section>
       </main>
     )
   }
 
-  const modes = [
-    { id: 'video', label: 'Upload video', icon: UploadIcon },
-    { id: 'link', label: 'Video link', icon: Link2 },
-    { id: 'media', label: 'Pictures + music', icon: ImagePlus },
-  ]
-
-  const inputClass =
-    'mt-2 w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-white outline-none transition placeholder:text-white/30 focus:border-vault-accent'
-
-  const labelClass = 'text-sm font-semibold text-white'
-
   return (
-    <main className="min-h-screen bg-vault-bg px-4 py-6 text-vault-text sm:px-6">
-      <div className="mx-auto max-w-5xl">
-        <Link
-          to="/shorts"
-          className="mb-6 inline-flex items-center gap-2 text-sm text-vault-muted hover:text-white"
-        >
-          <ArrowLeft size={17} />
-          Back to Shorts
+    <main className="up-page">
+      <style>{styles}</style>
+
+      <div className="up-container">
+        <Link to="/shorts" className="up-back">
+          <ArrowLeft size={16} aria-hidden="true" /> Back to Shorts
         </Link>
 
-        <div className="mb-7 flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-vault-purple/20 text-vault-accent">
-            <Film size={25} />
-          </div>
-
+        <header className="up-hero">
+          <span className="up-hero-icon"><Film size={24} aria-hidden="true" /></span>
           <div>
-            <h1 className="text-2xl font-black sm:text-3xl">
-              Create a <span className="text-vault-accent">Short</span>
-            </h1>
-            <p className="mt-1 text-sm text-vault-muted">
-              Choose how you want to create your video.
-            </p>
+            <p className="up-eyebrow">Creator studio</p>
+            <h1 className="up-title">Create a Short</h1>
+            <p className="up-muted">Add your video, tell people about it and publish when you are ready.</p>
           </div>
-        </div>
+        </header>
 
-        {localError && (
-          <div className="mb-5 flex items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
-            <AlertCircle size={19} className="mt-0.5 shrink-0" />
-            <span>{localError}</span>
+        {error && !error.field && (
+          <div className="up-alert" role="alert">
+            <AlertCircle size={18} aria-hidden="true" />
+            <span>{error.message}</span>
+            <button type="button" onClick={clearError} aria-label="Dismiss message" className="up-icon-btn">
+              <X size={16} aria-hidden="true" />
+            </button>
           </div>
         )}
 
-        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <section className="min-w-0 space-y-6 rounded-2xl border border-white/10 bg-vault-surface p-4 sm:p-6">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {modes.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => switchMode(id)}
-                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition ${
-                    mode === id
-                      ? 'border-vault-accent/50 bg-vault-purple/20 text-white'
-                      : 'border-white/10 text-vault-muted hover:bg-white/5 hover:text-white'
-                  } disabled:opacity-50`}
-                >
-                  <Icon size={18} />
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {mode === 'video' && (
-              <div>
-                <label className={labelClass}>Video file</label>
-
-                <input
-                  ref={videoInputRef}
-                  type="file"
-                  accept="video/mp4,video/webm,video/quicktime"
-                  onChange={handleVideoChange}
-                  className="hidden"
-                />
-
-                {!videoFile ? (
+        <div className="up-grid">
+          <form className="up-form" onSubmit={(event) => event.preventDefault()} noValidate>
+            {/* 1. Media */}
+            <Section step={1} title="Choose your video" description="Upload a file, or share a link to a video you have permission to use.">
+              <div className="up-tabs" role="group" aria-label="How do you want to add your video?">
+                {modes.map(({ id, label, icon: Icon, soon }) => (
                   <button
+                    key={id}
                     type="button"
-                    onClick={() => videoInputRef.current?.click()}
-                    className="mt-2 flex min-h-48 w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed border-white/15 p-6 text-center hover:border-vault-accent/60 hover:bg-vault-purple/10"
+                    disabled={busy}
+                    aria-pressed={mode === id}
+                    onClick={() => switchMode(id)}
+                    className={`up-tab ${mode === id ? 'is-active' : ''}`}
                   >
-                    <UploadIcon size={34} className="mb-3 text-vault-accent" />
-                    <span className="font-bold">Choose a video</span>
-                    <span className="mt-2 text-xs text-vault-muted">
-                      MP4, WebM, or MOV · Up to 100 MB
-                    </span>
+                    <Icon size={17} aria-hidden="true" />
+                    {label}
+                    {soon && <span className="up-soon">Soon</span>}
                   </button>
-                ) : (
-                  <div className="mt-2 overflow-hidden rounded-2xl border border-white/10">
-                    <video
-                      src={videoPreview}
-                      controls
-                      playsInline
-                      className="max-h-[500px] w-full bg-black object-contain"
-                    />
-
-                    <div className="flex items-center justify-between gap-3 p-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">
-                          {videoFile.name}
-                        </p>
-                        <p className="mt-1 text-xs text-vault-muted">
-                          {formatFileSize(videoFile.size)}
-                          {videoDuration != null &&
-                            ` · ${formatDuration(videoDuration)}`}
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={removeVideo}
-                        aria-label="Remove video"
-                        className="rounded-lg p-2 text-red-300 hover:bg-red-400/10"
-                      >
-                        <X size={18} />
-                      </button>
-                    </div>
-                  </div>
-                )}
+                ))}
               </div>
-            )}
 
-            {mode === 'link' && (
-              <div>
-                <label htmlFor="video-url" className={labelClass}>
-                  External video link
-                </label>
-
-                <div className="relative mt-2">
-                  <Link2
-                    size={18}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-vault-muted"
-                  />
-
+              {mode === 'video' && (
+                <div className="up-block">
                   <input
-                    id="video-url"
-                    type="url"
-                    value={videoUrl}
-                    onChange={(event) =>
-                      handleVideoUrlChange(event.target.value)
-                    }
-                    placeholder="Paste a YouTube, TikTok, Instagram, or video URL"
-                    className={`${inputClass} pl-10`}
-                  />
-                </div>
-
-                <p className="mt-2 text-xs leading-5 text-vault-muted">
-                  External links are saved as references. Playback depends on
-                  the platform's embed permissions.
-                </p>
-
-                {videoSource?.valid && (
-                  <div className="mt-4 overflow-hidden rounded-2xl border border-white/10 bg-black">
-                    {videoSource.embedUrl ? (
-                      <iframe
-                        src={videoSource.embedUrl}
-                        title={`${videoSource.platform} video preview`}
-                        allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                        referrerPolicy="strict-origin-when-cross-origin"
-                        className="aspect-[9/16] max-h-[520px] w-full border-0"
-                        loading="lazy"
-                        allowFullScreen
-                      />
-                    ) : videoSource.platform === 'Direct video' ? (
-                      <video
-                        src={videoSource.canonicalUrl}
-                        controls
-                        playsInline
-                        className="aspect-[9/16] max-h-[520px] w-full object-contain"
-                      />
-                    ) : (
-                      <div className="flex flex-col items-center gap-3 p-6 text-center">
-                        <ExternalLink
-                          size={28}
-                          className="text-vault-accent"
-                        />
-                        <p className="text-sm font-semibold">
-                          {videoSource.platform} link detected
-                        </p>
-                        <a
-                          href={videoSource.canonicalUrl}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          className="rounded-lg bg-vault-purple px-4 py-2 text-sm font-semibold text-white"
-                        >
-                          Open original video
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {mode === 'media' && (
-              <div className="space-y-6">
-                <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-200">
-                  You can arrange pictures and select music here. Turning them
-                  into a playable video requires a video-rendering feature,
-                  which is not connected to the Shorts service yet.
-                </div>
-
-                <div>
-                  <label className={labelClass}>Pictures</label>
-
-                  <input
-                    ref={imageInputRef}
+                    ref={videoInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
-                    multiple
-                    onChange={handleImagesChange}
-                    className="hidden"
+                    accept="video/mp4,video/webm,video/quicktime"
+                    onChange={handleVideoChange}
+                    className="up-hidden"
+                    tabIndex={-1}
                   />
 
-                  <button
-                    type="button"
-                    onClick={() => imageInputRef.current?.click()}
-                    className="mt-2 flex min-h-32 w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed border-white/15 p-5 text-center hover:border-vault-accent/60 hover:bg-vault-purple/10"
-                  >
-                    <ImagePlus size={30} className="mb-2 text-vault-accent" />
-                    <span className="text-sm font-bold">Add pictures</span>
-                    <span className="mt-1 text-xs text-vault-muted">
-                      JPG, PNG, WebP, or GIF · Up to {MAX_IMAGES} pictures
-                    </span>
-                  </button>
-
-                  {images.length > 0 && (
-                    <div className="mt-4 space-y-3">
-                      {images.map((image, index) => (
-                        <div
-                          key={image.id}
-                          className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/10 p-3"
-                        >
-                          <img
-                            src={image.preview}
-                            alt={`Picture ${index + 1}`}
-                            className="h-16 w-14 rounded-lg object-cover"
-                          />
-
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold">
-                              {image.file.name}
-                            </p>
-
-                            <label className="mt-2 flex items-center gap-2 text-xs text-vault-muted">
-                              Duration
-                              <select
-                                value={imageDurations[index] ?? 3}
-                                onChange={(event) =>
-                                  setImageDurations((previous) =>
-                                    previous.map((duration, i) =>
-                                      i === index
-                                        ? Number(event.target.value)
-                                        : duration,
-                                    ),
-                                  )
-                                }
-                                className="rounded-lg border border-white/10 bg-vault-bg px-2 py-1 text-white"
-                              >
-                                {[1, 2, 3, 4, 5, 6, 8, 10].map((seconds) => (
-                                  <option key={seconds} value={seconds}>
-                                    {seconds}s
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                          </div>
-
-                          <div className="flex flex-col gap-1">
-                            <button
-                              type="button"
-                              disabled={index === 0}
-                              onClick={() => moveImage(index, -1)}
-                              aria-label="Move picture earlier"
-                              className="rounded p-1 text-vault-muted hover:text-white disabled:opacity-30"
-                            >
-                              <ChevronUp size={17} />
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={index === images.length - 1}
-                              onClick={() => moveImage(index, 1)}
-                              aria-label="Move picture later"
-                              className="rounded p-1 text-vault-muted hover:text-white disabled:opacity-30"
-                            >
-                              <ChevronDown size={17} />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => removeImage(index)}
-                              aria-label="Remove picture"
-                              className="rounded p-1 text-red-300"
-                            >
-                              <X size={16} />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                  {!videoFile ? (
+                    <button
+                      id="up-video"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => videoInputRef.current?.click()}
+                      onDragOver={(event) => {
+                        event.preventDefault()
+                        setDragActive(true)
+                      }}
+                      onDragLeave={() => setDragActive(false)}
+                      onDrop={handleDrop}
+                      aria-describedby={error?.field === 'up-video' ? 'up-video-error' : undefined}
+                      className={`up-dropzone ${dragActive ? 'is-drag' : ''}`}
+                    >
+                      <span className="up-drop-icon"><UploadIcon size={26} aria-hidden="true" /></span>
+                      <span className="up-drop-title">Drag a video here, or click to choose</span>
+                      <span className="up-muted-sm">MP4, WebM or MOV · Up to 100 MB</span>
+                    </button>
+                  ) : (
+                    <div className="up-file">
+                      <span className="up-file-icon"><Film size={20} aria-hidden="true" /></span>
+                      <div className="up-file-text">
+                        <p className="up-file-name">{videoFile.name}</p>
+                        <p className="up-muted-sm">
+                          {formatFileSize(videoFile.size)}
+                          {videoDuration != null && ` · ${formatDuration(videoDuration)}`}
+                        </p>
+                      </div>
+                      <button type="button" onClick={removeVideo} disabled={busy} aria-label="Remove video" className="up-icon-btn up-danger">
+                        <X size={18} aria-hidden="true" />
+                      </button>
                     </div>
                   )}
 
-                  <p className="mt-2 text-xs text-vault-muted">
-                    Picture durations total {pictureDuration} seconds.
-                  </p>
+                  <FieldError id="up-video-error" message={error?.field === 'up-video' ? error.message : ''} />
                 </div>
+              )}
 
-                <div>
-                  <label className={labelClass}>Background music</label>
+              {mode === 'link' && (
+                <div className="up-block">
+                  <label htmlFor="up-link" className="up-label">Video link</label>
 
-                  <input
-                    ref={audioInputRef}
-                    type="file"
-                    accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm,audio/x-wav"
-                    onChange={handleAudioChange}
-                    className="hidden"
-                  />
+                  <div className="up-input-wrap">
+                    <Link2 size={17} aria-hidden="true" />
+                    <input
+                      id="up-link"
+                      type="url"
+                      inputMode="url"
+                      value={videoUrl}
+                      disabled={busy}
+                      onChange={(event) => {
+                        setVideoUrl(event.target.value)
+                        clearError()
+                      }}
+                      placeholder="Paste a YouTube, TikTok or direct video link"
+                      aria-invalid={error?.field === 'up-link'}
+                      aria-describedby="up-link-help"
+                      className="up-input up-input-icon"
+                    />
+                  </div>
 
-                  <div className="mt-2 flex items-center gap-3 rounded-xl border border-white/10 p-4">
+                  <FieldError id="up-link-error" message={error?.field === 'up-link' ? error.message : ''} />
+
+                  <p id="up-link-help" className="up-muted-sm">
+                    Only share videos you own or have permission to share.
+                  </p>
+
+                  {videoSource?.valid && (
+                    <div className={`up-notice ${videoSource.linkOnly || videoSource.kind === 'link' ? 'is-warn' : 'is-ok'}`}>
+                      <Info size={17} aria-hidden="true" />
+                      <p>
+                        {videoSource.kind === 'youtube' || videoSource.kind === 'tiktok' || videoSource.kind === 'direct' ? (
+                          <>
+                            <strong>{videoSource.platform}</strong> link detected. It plays in the Shorts feed
+                            with Anime Vault controls.
+                          </>
+                        ) : videoSource.linkOnly ? (
+                          <>
+                            <strong>{videoSource.platform}</strong> does not allow other sites to control its
+                            player, so viewers will see a card that links to the original.
+                          </>
+                        ) : (
+                          <>
+                            This link is not from a supported player. Playback depends on the link being a
+                            direct video file.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="up-tip">
+                    <ShieldCheck size={18} aria-hidden="true" />
+                    <p>
+                      <strong>Own this video?</strong> Download it from your own TikTok, Instagram or YouTube
+                      account and use <button type="button" className="up-inline-link" onClick={() => switchMode('video')}>Upload video</button>.
+                      Uploaded videos get full Anime Vault controls.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {mode === 'media' && (
+                <div className="up-block up-stack">
+                  <div className="up-notice is-warn">
+                    <Info size={17} aria-hidden="true" />
+                    <p>
+                      You can arrange pictures and choose music here. Turning them into a playable video needs a
+                      video-rendering feature that is not connected yet, so publishing is disabled for now.
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="up-label">Pictures</p>
+
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      multiple
+                      onChange={handleImagesChange}
+                      className="up-hidden"
+                      tabIndex={-1}
+                    />
+
                     <button
+                      id="up-images"
                       type="button"
-                      onClick={() => audioInputRef.current?.click()}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      onClick={() => imageInputRef.current?.click()}
+                      className="up-dropzone up-dropzone-sm"
                     >
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-vault-purple/20 text-vault-accent">
-                        <Music2 size={20} />
-                      </div>
+                      <ImagePlus size={24} aria-hidden="true" />
+                      <span className="up-drop-title">Add pictures</span>
+                      <span className="up-muted-sm">JPG, PNG, WebP or GIF · Up to {MAX_IMAGES}</span>
+                    </button>
 
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">
-                          {audioFile?.name || 'Choose an audio file'}
-                        </p>
+                    <FieldError id="up-images-error" message={error?.field === 'up-images' ? error.message : ''} />
 
-                        <p className="mt-1 text-xs text-vault-muted">
+                    {images.length > 0 && (
+                      <ul className="up-list">
+                        {images.map((image, index) => (
+                          <li key={image.id} className="up-list-item">
+                            <img src={image.preview} alt={`Picture ${index + 1}`} className="up-thumb" />
+
+                            <div className="up-file-text">
+                              <p className="up-file-name">{image.file.name}</p>
+                              <label className="up-inline-field">
+                                Duration
+                                <select
+                                  value={imageDurations[index] ?? 3}
+                                  onChange={(event) =>
+                                    setImageDurations((previous) =>
+                                      previous.map((duration, i) =>
+                                        i === index ? Number(event.target.value) : duration,
+                                      ),
+                                    )
+                                  }
+                                  className="up-select"
+                                >
+                                  {[1, 2, 3, 4, 5, 6, 8, 10].map((seconds) => (
+                                    <option key={seconds} value={seconds}>{seconds}s</option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+
+                            <div className="up-reorder">
+                              <button type="button" disabled={index === 0} onClick={() => moveImage(index, -1)} aria-label="Move picture earlier" className="up-icon-btn">
+                                <ChevronUp size={17} aria-hidden="true" />
+                              </button>
+                              <button type="button" disabled={index === images.length - 1} onClick={() => moveImage(index, 1)} aria-label="Move picture later" className="up-icon-btn">
+                                <ChevronDown size={17} aria-hidden="true" />
+                              </button>
+                              <button type="button" onClick={() => removeImage(index)} aria-label="Remove picture" className="up-icon-btn up-danger">
+                                <X size={16} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    <p className="up-muted-sm">Picture durations total {pictureDuration} seconds.</p>
+                  </div>
+
+                  <div>
+                    <p className="up-label">Background music</p>
+
+                    <input
+                      ref={audioInputRef}
+                      type="file"
+                      accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm,audio/x-wav"
+                      onChange={handleAudioChange}
+                      className="up-hidden"
+                      tabIndex={-1}
+                    />
+
+                    <div className="up-file">
+                      <span className="up-file-icon"><Music2 size={20} aria-hidden="true" /></span>
+
+                      <button id="up-audio" type="button" onClick={() => audioInputRef.current?.click()} className="up-file-pick">
+                        <span className="up-file-name">{audioFile?.name || 'Choose an audio file'}</span>
+                        <span className="up-muted-sm">
                           {audioFile
                             ? `${formatFileSize(audioFile.size)}${audioDuration != null ? ` · ${formatDuration(audioDuration)}` : ''}`
-                            : 'MP3, WAV, OGG, AAC · Up to 50 MB'}
-                        </p>
-                      </div>
-                    </button>
-
-                    {audioFile && (
-                      <button
-                        type="button"
-                        onClick={removeAudio}
-                        aria-label="Remove audio"
-                        className="rounded-lg p-2 text-red-300"
-                      >
-                        <X size={17} />
+                            : 'MP3, WAV, OGG or AAC · Up to 50 MB'}
+                        </span>
                       </button>
-                    )}
+
+                      {audioFile && (
+                        <button type="button" onClick={removeAudio} aria-label="Remove audio" className="up-icon-btn up-danger">
+                          <X size={17} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    <FieldError id="up-audio-error" message={error?.field === 'up-audio' ? error.message : ''} />
+
+                    {audioPreview && <audio src={audioPreview} controls className="up-audio" />}
                   </div>
 
-                  {audioPreview && (
-                    <audio
-                      src={audioPreview}
-                      controls
-                      className="mt-3 w-full"
-                    />
-                  )}
+                  <div>
+                    <label htmlFor="up-duration" className="up-label">Total video duration</label>
+                    <select
+                      id="up-duration"
+                      value={totalDuration}
+                      onChange={(event) => setTotalDuration(Number(event.target.value))}
+                      className="up-input"
+                    >
+                      {[15, 30, 45, 60].map((seconds) => (
+                        <option key={seconds} value={seconds}>{seconds} seconds</option>
+                      ))}
+                    </select>
+                    <FieldError id="up-duration-error" message={error?.field === 'up-duration' ? error.message : ''} />
+                  </div>
+                </div>
+              )}
+            </Section>
+
+            {/* 2. Details */}
+            <Section step={2} title="Add details" description="A clear title helps people find your Short.">
+              <div className="up-block up-stack">
+                <div>
+                  <div className="up-label-row">
+                    <label htmlFor="up-title" className="up-label">Title</label>
+                    <span className="up-count" aria-live="polite">{title.length}/{MAX_TITLE}</span>
+                  </div>
+
+                  <input
+                    id="up-title"
+                    type="text"
+                    maxLength={MAX_TITLE}
+                    value={title}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setTitle(event.target.value)
+                      clearError()
+                    }}
+                    placeholder="Give your Short a title"
+                    aria-invalid={error?.field === 'up-title'}
+                    aria-describedby={error?.field === 'up-title' ? 'up-title-error' : undefined}
+                    className="up-input"
+                  />
+
+                  <FieldError id="up-title-error" message={error?.field === 'up-title' ? error.message : ''} />
                 </div>
 
                 <div>
-                  <label htmlFor="total-duration" className={labelClass}>
-                    Total video duration
-                  </label>
-
-                  <select
-                    id="total-duration"
-                    value={totalDuration}
-                    onChange={(event) =>
-                      setTotalDuration(Number(event.target.value))
-                    }
-                    className={inputClass}
-                  >
-                    {[15, 30, 45, 60].map((seconds) => (
-                      <option key={seconds} value={seconds}>
-                        {seconds} seconds
-                      </option>
-                    ))}
-                  </select>
-
-                  <p className="mt-2 text-xs text-vault-muted">
-                    Combined picture durations cannot exceed {totalDuration}{' '}
-                    seconds.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label htmlFor="short-title" className={labelClass}>
-                Title
-              </label>
-
-              <input
-                id="short-title"
-                type="text"
-                maxLength={120}
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="Give your Short a title"
-                className={inputClass}
-              />
-
-              <p className="mt-1 text-right text-xs text-vault-muted">
-                {title.length}/120
-              </p>
-            </div>
-
-            <div>
-              <label htmlFor="short-caption" className={labelClass}>
-                Caption
-              </label>
-
-              <textarea
-                id="short-caption"
-                rows={4}
-                maxLength={2200}
-                value={caption}
-                onChange={(event) => setCaption(event.target.value)}
-                placeholder="Tell everyone about your Short..."
-                className={`${inputClass} resize-y`}
-              />
-
-              <p className="mt-1 text-right text-xs text-vault-muted">
-                {caption.length}/2200
-              </p>
-            </div>
-
-            {/* Anime recognition and selection */}
-            <div className="rounded-2xl border border-vault-accent/20 bg-black/10 p-4">
-              <div className="flex items-center gap-2">
-                <Sparkles size={19} className="text-vault-accent" />
-                <h2 className="font-bold text-white">Identify the anime</h2>
-                <span className="ml-auto rounded-full bg-vault-accent/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-vault-accent">
-                  AniList
-                </span>
-              </div>
-
-              <p className="mt-2 text-xs leading-5 text-vault-muted">
-                We search using your Short title or caption. Choose the anime
-                that appears in your video.
-              </p>
-
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                {animeLoading ? (
-                  <LoaderCircle
-                    size={17}
-                    className="animate-spin text-vault-accent"
-                  />
-                ) : (
-                  <Search size={17} className="text-vault-muted" />
-                )}
-
-                <span className="min-w-0 flex-1 truncate text-sm text-vault-muted">
-                  {animeLoading
-                    ? 'Searching anime titles...'
-                    : title.trim() || caption.trim()
-                      ? 'Anime search uses your title/caption'
-                      : 'Enter a title or caption to search'}
-                </span>
-              </div>
-
-              {selectedAnime && (
-                <div className="mt-3 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
-                  {selectedAnime.coverImage?.medium && (
-                    <img
-                      src={selectedAnime.coverImage.medium}
-                      alt={getAnimeTitle(selectedAnime)}
-                      className="h-16 w-11 rounded-lg object-cover"
-                    />
-                  )}
-
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                      Selected anime
-                    </p>
-                    <p className="mt-1 truncate text-sm font-bold text-white">
-                      {getAnimeTitle(selectedAnime)}
-                    </p>
-                    {selectedAnime.seasonYear && (
-                      <p className="mt-1 text-xs text-vault-muted">
-                        {selectedAnime.seasonYear}
-                      </p>
-                    )}
+                  <div className="up-label-row">
+                    <label htmlFor="up-caption" className="up-label">Caption <span className="up-optional">Optional</span></label>
+                    <span className="up-count">{caption.length}/{MAX_CAPTION}</span>
                   </div>
 
-                  <Check size={19} className="shrink-0 text-emerald-300" />
+                  <textarea
+                    id="up-caption"
+                    rows={4}
+                    maxLength={MAX_CAPTION}
+                    value={caption}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setCaption(event.target.value)
+                      clearError()
+                    }}
+                    placeholder="Tell everyone about your Short…"
+                    aria-invalid={error?.field === 'up-caption'}
+                    className="up-input up-textarea"
+                  />
 
-                  <button
-                    type="button"
-                    onClick={() => setSelectedAnime(null)}
-                    aria-label="Remove selected anime"
-                    className="rounded-lg p-1.5 text-vault-muted hover:bg-white/5 hover:text-white"
-                  >
-                    <X size={16} />
+                  <FieldError id="up-caption-error" message={error?.field === 'up-caption' ? error.message : ''} />
+                </div>
+
+                {mode === 'video' && (
+                  <div>
+                    <p className="up-label">Thumbnail <span className="up-optional">Optional</span></p>
+
+                    <input
+                      ref={thumbnailInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      onChange={handleThumbnailChange}
+                      className="up-hidden"
+                      tabIndex={-1}
+                    />
+
+                    <div className="up-file">
+                      {thumbnailPreview ? (
+                        <img src={thumbnailPreview} alt="Thumbnail preview" className="up-thumb" />
+                      ) : (
+                        <span className="up-file-icon"><ImagePlus size={20} aria-hidden="true" /></span>
+                      )}
+
+                      <button id="up-thumbnail" type="button" disabled={busy} onClick={() => thumbnailInputRef.current?.click()} className="up-file-pick">
+                        <span className="up-file-name">{thumbnailFile?.name || 'Choose a cover image'}</span>
+                        <span className="up-muted-sm">Shown in the feed and search. JPG, PNG, WebP or GIF · Up to 10 MB</span>
+                      </button>
+
+                      {thumbnailFile && (
+                        <button type="button" onClick={removeThumbnail} disabled={busy} aria-label="Remove thumbnail" className="up-icon-btn up-danger">
+                          <X size={17} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    <FieldError id="up-thumbnail-error" message={error?.field === 'up-thumbnail' ? error.message : ''} />
+                  </div>
+                )}
+              </div>
+            </Section>
+
+            {/* 3. Anime */}
+            <Section step={3} title="Tag the anime" description="Helps your Short show up in anime filters and search.">
+              <div className="up-block up-stack">
+                <div className="up-input-wrap">
+                  {animeLoading ? (
+                    <LoaderCircle size={17} className="up-spin" aria-hidden="true" />
+                  ) : (
+                    <Search size={17} aria-hidden="true" />
+                  )}
+
+                  <input
+                    type="text"
+                    value={animeQuery}
+                    onChange={(event) => setAnimeQuery(event.target.value)}
+                    placeholder="Search an anime (defaults to your title)"
+                    aria-label="Search for the anime in your Short"
+                    maxLength={100}
+                    className="up-input up-input-icon"
+                  />
+                </div>
+
+                {selectedAnime && (
+                  <div className="up-selected">
+                    {selectedAnime.image && (
+                      <img src={selectedAnime.image} alt="" className="up-thumb" />
+                    )}
+
+                    <div className="up-file-text">
+                      <p className="up-selected-label">Selected anime</p>
+                      <p className="up-file-name">{selectedAnime.title}</p>
+                      {selectedAnime.seasonYear && <p className="up-muted-sm">{selectedAnime.seasonYear}</p>}
+                    </div>
+
+                    <button type="button" onClick={() => setSelectedAnime(null)} aria-label="Remove selected anime" className="up-icon-btn">
+                      <X size={17} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+
+                {animeMatches.length > 0 && !selectedAnime && (
+                  <ul className="up-anime-grid">
+                    {animeMatches.map((anime) => (
+                      <li key={anime.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedAnime(anime)
+                            setAnimeMessage('')
+                          }}
+                          className="up-anime"
+                        >
+                          <span className="up-anime-cover">
+                            {anime.image ? (
+                              <img src={anime.image} alt="" loading="lazy" />
+                            ) : (
+                              <Film size={24} aria-hidden="true" />
+                            )}
+                          </span>
+                          <span className="up-anime-title">{anime.title}</span>
+                          <span className="up-muted-sm">
+                            {anime.seasonYear || 'Anime'}
+                            {anime.format ? ` · ${anime.format.replaceAll('_', ' ')}` : ''}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {animeMessage && <p className="up-muted-sm" aria-live="polite">{animeMessage}</p>}
+              </div>
+            </Section>
+
+            {/* 4. Publish */}
+            <Section step={4} title="Publish" description="Review your rights, then publish now, schedule or save a draft.">
+              <div className="up-block up-stack">
+                <div>
+                  <label className={`up-check ${error?.field === 'up-rights' ? 'has-error' : ''}`}>
+                    <input
+                      id="up-rights"
+                      type="checkbox"
+                      checked={rightsConfirmed}
+                      disabled={busy}
+                      onChange={(event) => {
+                        setRightsConfirmed(event.target.checked)
+                        clearError()
+                      }}
+                      aria-describedby="up-rights-help"
+                    />
+                    <span>
+                      <strong>I own this video or have permission to share it.</strong>
+                      <span id="up-rights-help" className="up-muted-sm up-block-text">
+                        Required to publish or schedule. Content that infringes someone else's rights can be removed.
+                      </span>
+                    </span>
+                  </label>
+
+                  <FieldError id="up-rights-error" message={error?.field === 'up-rights' ? error.message : ''} />
+                </div>
+
+                <div className="up-schedule">
+                  <div className="up-schedule-head">
+                    <CalendarClock size={18} aria-hidden="true" />
+                    <label htmlFor="up-schedule" className="up-label up-label-flat">Schedule for later <span className="up-optional">Optional</span></label>
+                  </div>
+
+                  <input
+                    id="up-schedule"
+                    type="datetime-local"
+                    min={getMinimumDateTime()}
+                    value={scheduledAt}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setScheduledAt(event.target.value)
+                      clearError()
+                    }}
+                    aria-invalid={error?.field === 'up-schedule'}
+                    className="up-input"
+                  />
+
+                  <p className="up-muted-sm">
+                    {timeZone ? `Times use your time zone (${timeZone}). ` : ''}
+                    Your Short stays private until it is published.
+                  </p>
+
+                  <FieldError id="up-schedule-error" message={error?.field === 'up-schedule' ? error.message : ''} />
+                </div>
+
+                <div className="up-actions">
+                  <button type="button" disabled={busy || mode === 'media'} onClick={() => saveShort('publish')} className="up-btn up-btn-primary">
+                    {action === 'publish' ? <LoaderCircle size={18} className="up-spin" aria-hidden="true" /> : <Send size={18} aria-hidden="true" />}
+                    Publish now
+                  </button>
+
+                  <button type="button" disabled={busy || mode === 'media'} onClick={() => saveShort('schedule')} className="up-btn up-btn-secondary">
+                    {action === 'schedule' ? <LoaderCircle size={18} className="up-spin" aria-hidden="true" /> : <CalendarClock size={18} aria-hidden="true" />}
+                    Schedule
+                  </button>
+
+                  <button type="button" disabled={busy || mode === 'media'} onClick={() => saveShort('draft')} className="up-btn up-btn-ghost">
+                    {action === 'draft' ? <LoaderCircle size={18} className="up-spin" aria-hidden="true" /> : <Save size={18} aria-hidden="true" />}
+                    Save draft
                   </button>
                 </div>
-              )}
 
-              {animeMatches.length > 0 && !selectedAnime && (
-                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {animeMatches.map((anime) => (
-                    <button
-                      key={anime.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedAnime(anime)
-                        setAnimeMessage('')
-                      }}
-                      className="group overflow-hidden rounded-xl border border-white/10 bg-white/[0.03] text-left transition hover:border-vault-accent/50 hover:bg-vault-accent/5"
-                    >
-                      <div className="aspect-[3/4] overflow-hidden bg-black/30">
-                        {anime.coverImage?.medium ? (
-                          <img
-                            src={anime.coverImage.medium}
-                            alt={getAnimeTitle(anime)}
-                            loading="lazy"
-                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                          />
-                        ) : (
-                          <div className="flex h-full items-center justify-center text-vault-muted">
-                            <Film size={25} />
-                          </div>
-                        )}
-                      </div>
+                {busy && (
+                  <p className="up-busy" role="status">
+                    <LoaderCircle size={16} className="up-spin" aria-hidden="true" />
+                    {action === 'draft' ? 'Saving' : action === 'schedule' ? 'Scheduling' : 'Publishing'} your Short. Please keep this page open.
+                  </p>
+                )}
+              </div>
+            </Section>
+          </form>
 
-                      <div className="p-2">
-                        <p className="line-clamp-2 text-xs font-bold text-white">
-                          {getAnimeTitle(anime)}
-                        </p>
-                        <p className="mt-1 text-[10px] text-vault-muted">
-                          {anime.seasonYear || 'Anime'}
-                          {anime.format ? ` · ${anime.format}` : ''}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {animeMessage && (
-                <p className="mt-3 text-xs leading-5 text-vault-muted">
-                  {animeMessage}
-                </p>
-              )}
-
-              {selectedAnime && (
-                <p className="mt-3 text-xs text-emerald-300">
-                  Anime association will be saved with your Short.
-                </p>
-              )}
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-black/10 p-4">
-              <div className="mb-4 flex items-center gap-2">
-                <CalendarClock size={19} className="text-vault-accent" />
-                <h2 className="font-bold">Schedule publication</h2>
+          {/* Preview */}
+          <aside className="up-aside" aria-label="Preview and checklist">
+            <div className="up-card">
+              <div className="up-aside-head">
+                <Film size={18} aria-hidden="true" />
+                <h2 className="up-card-title">Preview</h2>
               </div>
 
-              <label
-                htmlFor="schedule-date"
-                className="text-sm text-vault-muted"
-              >
-                Choose a future date and time
-              </label>
-
-              <input
-                id="schedule-date"
-                type="datetime-local"
-                min={getMinimumDateTime()}
-                value={scheduledAt}
-                onChange={(event) => setScheduledAt(event.target.value)}
-                className={inputClass}
-              />
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-3">
-              <button
-                type="button"
-                disabled={busy || mode === 'media'}
-                onClick={() => saveShort('draft')}
-                className="flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-3.5 text-sm font-bold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {action === 'draft' ? (
-                  <LoaderCircle size={18} className="animate-spin" />
-                ) : (
-                  <Save size={18} />
-                )}
-                Save Draft
-              </button>
-
-              <button
-                type="button"
-                disabled={busy || mode === 'media'}
-                onClick={() => saveShort('publish')}
-                className="flex items-center justify-center gap-2 rounded-xl bg-vault-purple px-3 py-3.5 text-sm font-bold text-white hover:bg-vault-purple/80 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {action === 'publish' ? (
-                  <LoaderCircle size={18} className="animate-spin" />
-                ) : (
-                  <Send size={18} />
-                )}
-                Publish
-              </button>
-
-              <button
-                type="button"
-                disabled={busy || mode === 'media'}
-                onClick={() => saveShort('schedule')}
-                className="flex items-center justify-center gap-2 rounded-xl border border-vault-accent/30 bg-vault-purple/15 px-3 py-3.5 text-sm font-bold text-vault-accent hover:bg-vault-purple/25 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {action === 'schedule' ? (
-                  <LoaderCircle size={18} className="animate-spin" />
-                ) : (
-                  <CalendarClock size={18} />
-                )}
-                Schedule
-              </button>
-            </div>
-
-            {busy && (
-              <p className="text-center text-xs text-vault-muted">
-                Processing your Short. Please keep this page open.
-              </p>
-            )}
-          </section>
-
-          <aside className="space-y-4">
-            <div className="rounded-2xl border border-white/10 bg-vault-surface p-5">
-              <div className="mb-4 flex items-center gap-2">
-                <Film size={19} className="text-vault-accent" />
-                <h2 className="font-bold">Preview</h2>
-              </div>
-
-              <div className="relative mx-auto aspect-[9/16] w-full max-w-[260px] overflow-hidden rounded-2xl border border-white/10 bg-black">
+              <div className="up-phone">
                 {mode === 'video' && videoPreview ? (
-                  <video
-                    src={videoPreview}
-                    controls
-                    playsInline
-                    className="h-full w-full object-contain"
-                  />
-                ) : mode === 'link' && videoSource?.embedUrl ? (
-                  <iframe
-                    src={videoSource.embedUrl}
-                    title="External video preview"
-                    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                    className="h-full w-full border-0"
-                    allowFullScreen
-                  />
-                ) : mode === 'link' &&
-                  videoSource?.platform === 'Direct video' ? (
-                  <video
-                    src={videoSource.canonicalUrl}
-                    controls
-                    playsInline
-                    className="h-full w-full object-contain"
-                  />
+                  <PreviewPlayer key={videoPreview} kind="file" src={videoPreview} poster={thumbnailPreview} />
+                ) : mode === 'link' && videoSource?.valid && (videoSource.kind === 'youtube' || videoSource.kind === 'tiktok') ? (
+                  <PreviewPlayer key={videoSource.previewUrl} kind={videoSource.kind} src={videoSource.previewUrl} />
+                ) : mode === 'link' && videoSource?.valid && videoSource.kind === 'direct' ? (
+                  <PreviewPlayer key={videoSource.canonicalUrl} kind="direct" src={videoSource.canonicalUrl} />
+                ) : mode === 'link' && videoSource?.valid ? (
+                  <div className="up-phone-empty">
+                    <ExternalLink size={30} aria-hidden="true" />
+                    <p className="up-phone-title">{videoSource.platform} link</p>
+                    <a href={videoSource.canonicalUrl} target="_blank" rel="noreferrer noopener" className="up-btn up-btn-primary up-btn-sm">
+                      Open original
+                    </a>
+                  </div>
                 ) : mode === 'media' && images.length > 0 ? (
-                  <img
-                    src={images[0].preview}
-                    alt="First picture in your video"
-                    className="h-full w-full object-contain"
-                  />
+                  <img src={images[0].preview} alt="First picture in your video" className="up-player-media up-contain" />
                 ) : (
-                  <div className="flex h-full flex-col items-center justify-center p-5 text-center text-vault-muted">
-                    <Film size={35} className="mb-3 opacity-50" />
-                    <p className="text-sm font-semibold">
-                      Your Short preview
-                    </p>
-                    <p className="mt-2 text-xs leading-5">
-                      Choose a video, paste a link, or add pictures.
-                    </p>
+                  <div className="up-phone-empty">
+                    <Film size={34} aria-hidden="true" />
+                    <p className="up-phone-title">Your Short preview</p>
+                    <p className="up-muted-sm">Choose a video or paste a link to see it here.</p>
                   </div>
                 )}
 
                 {(title || caption) && (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent p-4 pt-12">
-                    <p className="line-clamp-2 text-sm font-bold text-white">
-                      {title || 'Your Short title'}
-                    </p>
-
-                    {caption && (
-                      <p className="mt-1 line-clamp-2 text-xs text-white/80">
-                        {caption}
-                      </p>
-                    )}
+                  <div className="up-phone-caption">
+                    <p className="up-phone-name">{title || 'Your Short title'}</p>
+                    {caption && <p className="up-phone-text">{caption}</p>}
                   </div>
                 )}
               </div>
 
-              <div className="mt-4 flex items-center justify-center gap-2 text-xs text-vault-muted">
-                <Clock3 size={14} />
+              <p className="up-duration">
+                <Clock3 size={14} aria-hidden="true" />
                 {mode === 'video' && videoDuration != null
-                  ? `Duration: ${formatDuration(videoDuration)}`
+                  ? `Duration ${formatDuration(videoDuration)}`
                   : mode === 'media'
                     ? `${totalDuration} seconds`
                     : mode === 'link' && videoSource?.valid
                       ? `${videoSource.platform} preview`
                       : 'Waiting for media'}
-              </div>
+              </p>
 
               {selectedAnime && (
-                <div className="mt-4 flex items-center gap-3 rounded-xl border border-vault-accent/20 bg-vault-accent/5 p-3">
-                  {selectedAnime.coverImage?.medium && (
-                    <img
-                      src={selectedAnime.coverImage.medium}
-                      alt=""
-                      className="h-12 w-9 rounded object-cover"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-[10px] uppercase tracking-wider text-vault-accent">
-                      Anime
-                    </p>
-                    <p className="truncate text-xs font-bold text-white">
-                      {getAnimeTitle(selectedAnime)}
-                    </p>
+                <div className="up-selected up-selected-sm">
+                  {selectedAnime.image && <img src={selectedAnime.image} alt="" className="up-thumb up-thumb-sm" />}
+                  <div className="up-file-text">
+                    <p className="up-selected-label">Anime</p>
+                    <p className="up-file-name">{selectedAnime.title}</p>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-vault-surface p-5">
-              <h3 className="font-bold">Creator tips</h3>
+            <div className="up-card">
+              <h2 className="up-card-title">Before you publish</h2>
 
-              <ul className="mt-3 space-y-3 text-sm leading-5 text-vault-muted">
-                <li>• Preview your video before publishing.</li>
-                <li>• Give your Short a clear title.</li>
-                <li>• Arrange pictures in the order you want.</li>
-                <li>• Select the anime to help organize anime-related Shorts.</li>
-                <li>• Only use media you have permission to use.</li>
+              <ul className="up-checklist">
+                {checklist.map((item) => (
+                  <li key={item.label} className={item.done ? 'is-done' : ''}>
+                    <span className="up-check-dot" aria-hidden="true">
+                      {item.done ? <Check size={13} /> : <Circle size={9} />}
+                    </span>
+                    {item.label}
+                    <span className="up-sr">{item.done ? ' (done)' : ' (not done)'}</span>
+                  </li>
+                ))}
               </ul>
 
-              <Link
-                to="/my-vault"
-                className="mt-5 flex items-center justify-center rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold text-white hover:bg-white/5"
-              >
+              <p className={`up-ready ${readyToPublish ? 'is-ready' : ''}`}>
+                <Sparkles size={15} aria-hidden="true" />
+                {readyToPublish ? 'Ready to publish.' : 'Complete the steps above to publish.'}
+              </p>
+
+              <Link to="/my-vault" className="up-btn up-btn-secondary up-btn-block">
                 Open My Vault
               </Link>
             </div>
@@ -1500,3 +1596,225 @@ export default function Upload() {
     </main>
   )
 }
+
+/* -------------------------------------------------------------------------- */
+/*                                   Styles                                   */
+/* -------------------------------------------------------------------------- */
+
+// Scoped to .up-page. Each foreground colour is paired with its own background through
+// the contrast-aware tokens theme.js calculates (--theme-text-on-*), so text stays
+// readable on every theme. Colours are set here rather than with Tailwind colour
+// utilities because the global button/a resets in index.css are unlayered.
+const styles = `
+.up-page {
+  --up-bg: var(--theme-background, #09090b);
+  --up-surface: var(--theme-surface, #151515);
+  --up-elevated: var(--theme-surface-elevated, #1d1d1f);
+  --up-border: var(--theme-border, rgba(255, 255, 255, 0.1));
+  --up-primary: var(--theme-primary, #ff6a00);
+  --up-secondary: var(--theme-secondary, #ff8c42);
+  --up-glow: var(--theme-glow, rgba(255, 106, 0, 0.25));
+  --up-on-bg: var(--theme-text-on-background, #ffffff);
+  --up-on-surface: var(--theme-text-on-surface, #ffffff);
+  --up-on-elevated: var(--theme-text-on-elevated, #ffffff);
+  --up-on-primary: var(--theme-text-on-primary, #18181b);
+  --up-on-secondary: var(--theme-text-on-secondary, #18181b);
+  --up-muted: var(--theme-text-muted, #a1a1aa);
+  --up-brand: var(--theme-text-brand, #ff6a00);
+  --up-danger: #f87171;
+  --up-ok: #34d399;
+  --up-warn: #fbbf24;
+  --up-hover: color-mix(in srgb, var(--up-on-bg) 8%, transparent);
+  --up-tint: color-mix(in srgb, var(--up-primary) 14%, transparent);
+
+  min-height: 100vh;
+  padding: 1.5rem 1rem 4rem;
+  background: var(--up-bg);
+  color: var(--up-on-bg);
+}
+
+.up-page *, .up-page *::before, .up-page *::after { box-sizing: border-box; }
+
+.up-center { display: flex; align-items: center; justify-content: center; }
+.up-container { width: 100%; max-width: 72rem; margin: 0 auto; }
+.up-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.up-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+
+.up-muted { color: var(--up-muted); font-size: 0.9375rem; line-height: 1.6; margin: 0; }
+.up-muted-sm { color: var(--up-muted); font-size: 0.75rem; line-height: 1.5; margin: 0; }
+.up-block-text { display: block; margin-top: 0.25rem; }
+.up-eyebrow { margin: 0; color: var(--up-brand); font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; }
+
+.up-back { display: inline-flex; align-items: center; gap: 0.5rem; margin-bottom: 1.5rem; color: var(--up-muted); font-size: 0.875rem; font-weight: 600; text-decoration: none; transition: color 160ms ease; }
+.up-back:hover { color: var(--up-on-bg); }
+
+.up-hero { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.75rem; }
+.up-hero-icon, .up-gate-icon { display: grid; place-items: center; width: 3rem; height: 3rem; flex-shrink: 0; border-radius: 1rem; background: var(--up-tint); border: 1px solid color-mix(in srgb, var(--up-primary) 35%, transparent); color: var(--up-brand); }
+.up-title { margin: 0.125rem 0 0.25rem; font-size: 1.75rem; font-weight: 900; letter-spacing: -0.02em; line-height: 1.15; }
+
+.up-alert { display: flex; align-items: flex-start; gap: 0.75rem; margin-bottom: 1.25rem; padding: 0.875rem 1rem; border-radius: 0.875rem; border: 1px solid color-mix(in srgb, var(--up-danger) 40%, transparent); background: color-mix(in srgb, var(--up-danger) 12%, var(--up-surface)); color: var(--up-on-surface); font-size: 0.875rem; line-height: 1.5; }
+.up-alert svg { color: var(--up-danger); flex-shrink: 0; margin-top: 0.125rem; }
+.up-alert span { flex: 1; }
+
+.up-grid { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1024px) { .up-grid { grid-template-columns: minmax(0, 1fr) 21rem; } .up-aside { position: sticky; top: 5rem; } }
+
+.up-form, .up-aside { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; }
+
+.up-card { padding: 1.25rem; border-radius: 1.25rem; background: var(--up-surface); border: 1px solid var(--up-border); color: var(--up-on-surface); }
+@media (min-width: 640px) { .up-card { padding: 1.5rem; } }
+.up-card-header { display: flex; gap: 0.875rem; align-items: flex-start; margin-bottom: 1.25rem; }
+.up-card-title { margin: 0; font-size: 1.0625rem; font-weight: 800; }
+.up-card-desc { margin: 0.25rem 0 0; color: var(--up-muted); font-size: 0.8125rem; line-height: 1.5; }
+.up-step { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; flex-shrink: 0; border-radius: 999px; background: var(--up-primary); color: var(--up-on-primary); font-size: 0.8125rem; font-weight: 900; }
+
+.up-block { display: block; }
+.up-stack { display: flex; flex-direction: column; gap: 1.25rem; }
+
+.up-tabs { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); margin-bottom: 1.25rem; }
+@media (min-width: 640px) { .up-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.up-tab { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.75rem; border-radius: 0.875rem; border: 1px solid var(--up-border); background: var(--up-elevated); color: var(--up-on-elevated); font-size: 0.875rem; font-weight: 700; cursor: pointer; transition: border-color 160ms ease, background-color 160ms ease; }
+.up-tab:hover:not(:disabled) { border-color: var(--up-primary); }
+.up-tab.is-active { border-color: var(--up-primary); background: var(--up-tint); }
+.up-tab:disabled { opacity: 0.55; cursor: not-allowed; }
+.up-soon { padding: 0.125rem 0.4rem; border-radius: 999px; background: var(--up-primary); color: var(--up-on-primary); font-size: 0.625rem; font-weight: 900; text-transform: uppercase; letter-spacing: 0.06em; }
+
+.up-dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; width: 100%; min-height: 12rem; padding: 1.5rem; border-radius: 1.125rem; border: 2px dashed color-mix(in srgb, var(--up-primary) 45%, var(--up-border)); background: color-mix(in srgb, var(--up-primary) 5%, var(--up-elevated)); color: var(--up-on-elevated); text-align: center; cursor: pointer; transition: border-color 160ms ease, background-color 160ms ease; }
+.up-dropzone:hover:not(:disabled), .up-dropzone.is-drag { border-color: var(--up-primary); background: var(--up-tint); }
+.up-dropzone svg { color: var(--up-brand); }
+.up-dropzone-sm { min-height: 7rem; margin-top: 0.5rem; }
+.up-drop-icon { display: grid; place-items: center; width: 3.25rem; height: 3.25rem; border-radius: 999px; background: var(--up-tint); }
+.up-drop-title { font-size: 0.9375rem; font-weight: 800; }
+
+.up-file, .up-selected, .up-list-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem; border-radius: 0.875rem; border: 1px solid var(--up-border); background: var(--up-elevated); color: var(--up-on-elevated); }
+.up-file-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: 0.75rem; background: var(--up-tint); color: var(--up-brand); }
+.up-file-text { min-width: 0; flex: 1; }
+.up-file-name { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; font-weight: 700; }
+.up-file-pick { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 0.125rem; background: transparent; text-align: left; cursor: pointer; color: inherit; }
+.up-file-pick:disabled { cursor: not-allowed; }
+
+.up-selected { border-color: color-mix(in srgb, var(--up-ok) 45%, transparent); background: color-mix(in srgb, var(--up-ok) 10%, var(--up-elevated)); }
+.up-selected-sm { margin-top: 1rem; }
+.up-selected-label { margin: 0 0 0.125rem; color: var(--up-ok); font-size: 0.625rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+.up-thumb { width: 2.75rem; height: 3.75rem; flex-shrink: 0; object-fit: cover; border-radius: 0.5rem; background: var(--up-surface); }
+.up-thumb-sm { width: 2.25rem; height: 3rem; }
+
+.up-list { display: flex; flex-direction: column; gap: 0.625rem; margin: 1rem 0 0.5rem; padding: 0; list-style: none; }
+.up-reorder { display: flex; flex-direction: column; gap: 0.125rem; }
+.up-inline-field { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.375rem; color: var(--up-muted); font-size: 0.75rem; }
+.up-audio { width: 100%; margin-top: 0.75rem; }
+
+.up-label { display: block; margin: 0 0 0.5rem; font-size: 0.875rem; font-weight: 700; color: var(--up-on-surface); }
+.up-label-flat { margin: 0; }
+.up-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.up-optional { margin-left: 0.375rem; color: var(--up-muted); font-size: 0.6875rem; font-weight: 600; }
+.up-count { color: var(--up-muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+
+.up-input, .up-select { width: 100%; padding: 0.75rem 0.875rem; border-radius: 0.75rem; border: 1px solid var(--up-border); background: var(--up-elevated); color: var(--up-on-elevated); font-size: 0.9375rem; transition: border-color 160ms ease, box-shadow 160ms ease; }
+.up-select { width: auto; padding: 0.25rem 0.5rem; font-size: 0.75rem; border-radius: 0.5rem; }
+.up-input::placeholder { color: var(--up-muted); }
+.up-input:focus-visible, .up-select:focus-visible { outline: 0; border-color: var(--up-primary); box-shadow: 0 0 0 3px var(--up-tint); }
+.up-input[aria-invalid="true"] { border-color: var(--up-danger); }
+.up-input:disabled { opacity: 0.6; }
+.up-textarea { resize: vertical; min-height: 6.5rem; line-height: 1.5; }
+.up-input-wrap { position: relative; display: flex; align-items: center; }
+.up-input-wrap > svg { position: absolute; left: 0.875rem; color: var(--up-muted); pointer-events: none; }
+.up-input-icon { padding-left: 2.5rem; }
+.up-select option { background: var(--up-elevated); color: var(--up-on-elevated); }
+
+.up-field-error { display: flex; align-items: center; gap: 0.375rem; margin: 0.5rem 0 0; color: var(--up-danger); font-size: 0.8125rem; line-height: 1.4; }
+
+.up-notice { display: flex; gap: 0.625rem; margin-top: 0.875rem; padding: 0.75rem 0.875rem; border-radius: 0.75rem; border: 1px solid var(--up-border); background: var(--up-elevated); color: var(--up-on-elevated); font-size: 0.8125rem; line-height: 1.55; }
+.up-notice p, .up-tip p { margin: 0; }
+.up-notice svg { flex-shrink: 0; margin-top: 0.125rem; }
+.up-notice.is-ok { border-color: color-mix(in srgb, var(--up-ok) 40%, transparent); }
+.up-notice.is-ok svg { color: var(--up-ok); }
+.up-notice.is-warn { border-color: color-mix(in srgb, var(--up-warn) 45%, transparent); }
+.up-notice.is-warn svg { color: var(--up-warn); }
+.up-tip { display: flex; gap: 0.625rem; margin-top: 0.875rem; padding: 0.75rem 0.875rem; border-radius: 0.75rem; background: var(--up-tint); border: 1px solid color-mix(in srgb, var(--up-primary) 30%, transparent); color: var(--up-on-surface); font-size: 0.8125rem; line-height: 1.55; }
+.up-tip svg { flex-shrink: 0; margin-top: 0.125rem; color: var(--up-brand); }
+.up-inline-link { padding: 0; background: transparent; color: var(--up-brand); font: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+.up-anime-grid { display: grid; gap: 0.625rem; margin: 0; padding: 0; list-style: none; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 640px) { .up-anime-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.up-anime { display: flex; flex-direction: column; gap: 0.25rem; width: 100%; padding: 0.5rem; border-radius: 0.75rem; border: 1px solid var(--up-border); background: var(--up-elevated); color: var(--up-on-elevated); text-align: left; cursor: pointer; transition: border-color 160ms ease, transform 160ms ease; }
+.up-anime:hover { border-color: var(--up-primary); transform: translateY(-2px); }
+.up-anime-cover { display: grid; place-items: center; aspect-ratio: 3 / 4; overflow: hidden; border-radius: 0.5rem; background: var(--up-surface); color: var(--up-muted); }
+.up-anime-cover img { width: 100%; height: 100%; object-fit: cover; }
+.up-anime-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.75rem; font-weight: 700; line-height: 1.35; }
+
+.up-check { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.875rem; border-radius: 0.875rem; border: 1px solid var(--up-border); background: var(--up-elevated); color: var(--up-on-elevated); font-size: 0.875rem; line-height: 1.5; cursor: pointer; }
+.up-check.has-error { border-color: var(--up-danger); }
+.up-check input { width: 1.125rem; height: 1.125rem; margin-top: 0.1875rem; flex-shrink: 0; accent-color: var(--up-primary); cursor: pointer; }
+
+.up-schedule { padding: 1rem; border-radius: 0.875rem; border: 1px solid var(--up-border); background: var(--up-elevated); color: var(--up-on-elevated); }
+.up-schedule-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.625rem; }
+.up-schedule-head svg { color: var(--up-brand); }
+.up-schedule .up-input { margin-bottom: 0.5rem; background: var(--up-surface); }
+
+.up-actions { display: grid; gap: 0.625rem; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 640px) { .up-actions { grid-template-columns: 1.4fr 1fr 1fr; } }
+
+.up-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.875rem 1.125rem; border-radius: 0.875rem; border: 1px solid transparent; font-size: 0.875rem; font-weight: 800; text-decoration: none; cursor: pointer; transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease; }
+.up-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.up-btn-sm { padding: 0.5rem 0.875rem; font-size: 0.75rem; }
+.up-btn-block { width: 100%; margin-top: 1rem; }
+.up-btn-primary { background: var(--up-primary); border-color: var(--up-primary); color: var(--up-on-primary); }
+.up-btn-primary:hover:not(:disabled) { background: var(--up-secondary); border-color: var(--up-secondary); color: var(--up-on-secondary); box-shadow: 0 10px 28px -12px var(--up-glow); transform: translateY(-1px); }
+.up-btn-secondary { background: var(--up-elevated); border-color: var(--up-border); color: var(--up-on-elevated); }
+.up-btn-secondary:hover:not(:disabled) { border-color: var(--up-primary); background: color-mix(in srgb, var(--up-primary) 14%, var(--up-elevated)); }
+.up-btn-ghost { background: transparent; border-color: var(--up-border); color: var(--up-on-surface); }
+.up-btn-ghost:hover:not(:disabled) { border-color: var(--up-primary); background: var(--up-tint); }
+
+.up-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; flex-shrink: 0; border-radius: 0.5rem; background: transparent; color: var(--up-muted); cursor: pointer; transition: color 160ms ease, background-color 160ms ease; }
+.up-icon-btn:hover:not(:disabled) { color: var(--up-on-elevated); background: var(--up-hover); }
+.up-icon-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+.up-icon-btn.up-danger:hover:not(:disabled) { color: var(--up-danger); background: color-mix(in srgb, var(--up-danger) 14%, transparent); }
+
+.up-busy { display: flex; align-items: center; justify-content: center; gap: 0.5rem; margin: 0; color: var(--up-muted); font-size: 0.8125rem; }
+.up-spin { animation: up-spin 0.9s linear infinite; }
+@keyframes up-spin { to { transform: rotate(360deg); } }
+
+.up-aside-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
+.up-aside-head svg { color: var(--up-brand); }
+
+.up-phone { position: relative; width: 100%; max-width: 16.25rem; margin: 0 auto; aspect-ratio: 9 / 16; overflow: hidden; border-radius: 1.25rem; border: 1px solid var(--up-border); background: #000; }
+.up-phone-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.625rem; height: 100%; padding: 1.25rem; text-align: center; background: var(--up-elevated); color: var(--up-on-elevated); }
+.up-phone-empty svg { color: var(--up-brand); }
+.up-phone-title { margin: 0; font-size: 0.875rem; font-weight: 800; }
+.up-phone-caption { position: absolute; inset: auto 0 0 0; padding: 3rem 1rem 1rem; background: linear-gradient(to top, rgba(0,0,0,0.92), transparent); pointer-events: none; }
+.up-phone-name { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: #fff; font-size: 0.875rem; font-weight: 800; }
+.up-phone-text { margin: 0.25rem 0 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: rgba(255,255,255,0.82); font-size: 0.75rem; }
+.up-duration { display: flex; align-items: center; justify-content: center; gap: 0.5rem; margin: 1rem 0 0; color: var(--up-muted); font-size: 0.75rem; }
+
+.up-player { position: absolute; inset: 0; }
+.up-player-media { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; object-fit: contain; background: #000; }
+.up-contain { object-fit: contain; }
+.up-player-iframe { pointer-events: none; }
+.up-player-btn { position: absolute; z-index: 3; display: grid; place-items: center; border: 1px solid rgba(255,255,255,0.18); background: rgba(0,0,0,0.6); color: #fff; cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: background-color 160ms ease, color 160ms ease, opacity 160ms ease; }
+.up-player-btn:hover { background: var(--up-primary); border-color: var(--up-primary); color: var(--up-on-primary); }
+.up-player-play { top: 50%; left: 50%; width: 3.5rem; height: 3.5rem; margin: -1.75rem 0 0 -1.75rem; border-radius: 999px; opacity: 0; }
+.up-player-play.is-visible, .up-player-play:focus-visible, .up-player:hover .up-player-play { opacity: 1; }
+.up-player-mute { top: 0.625rem; right: 0.625rem; width: 2.25rem; height: 2.25rem; border-radius: 999px; }
+
+.up-checklist { display: flex; flex-direction: column; gap: 0.625rem; margin: 1rem 0; padding: 0; list-style: none; }
+.up-checklist li { display: flex; align-items: center; gap: 0.625rem; color: var(--up-muted); font-size: 0.875rem; }
+.up-checklist li.is-done { color: var(--up-on-surface); }
+.up-check-dot { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 999px; border: 1px solid var(--up-border); color: var(--up-muted); }
+.up-checklist li.is-done .up-check-dot { background: var(--up-primary); border-color: var(--up-primary); color: var(--up-on-primary); }
+.up-ready { display: flex; align-items: center; gap: 0.5rem; margin: 0; color: var(--up-muted); font-size: 0.8125rem; font-weight: 700; }
+.up-ready.is-ready { color: var(--up-ok); }
+
+.up-gate { width: 100%; max-width: 28rem; padding: 2rem; border-radius: 1.5rem; border: 1px solid var(--up-border); background: var(--up-surface); color: var(--up-on-surface); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 0.75rem; }
+.up-gate-title { margin: 0; font-size: 1.5rem; font-weight: 900; }
+.up-gate-actions { display: grid; width: 100%; gap: 0.625rem; margin-top: 0.75rem; }
+.up-gate .up-back { margin: 0.75rem 0 0; }
+
+.up-page a:focus-visible, .up-page button:focus-visible, .up-page input:focus-visible, .up-page select:focus-visible, .up-page textarea:focus-visible { outline: 2px solid var(--up-brand); outline-offset: 2px; }
+.up-input:focus-visible, .up-select:focus-visible { outline: 0; }
+.up-check input:focus-visible { outline: 2px solid var(--up-brand); }
+
+@media (prefers-reduced-motion: reduce) {
+  .up-page *, .up-page *::before, .up-page *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+`

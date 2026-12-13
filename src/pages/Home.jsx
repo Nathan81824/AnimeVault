@@ -38,12 +38,16 @@ import { getTrendingAnime } from "../lib/jikan";
 import { supabase } from "../lib/supabase";
 import shortService from "../features/shorts/services/shortsService";
 import { useAnimeStore } from "../features/anime/animeStore";
+import SearchBox from "../components/search/SearchBox";
+import useSearchStore from "../features/search/searchStore";
+import useSearchResults from "../features/search/services/useSearchResults";
 
-const MAX_HOME_SHORTS = 10;
+const MAX_HOME_SHORTS = 100;
+const GUARANTEED_FRESH_SHORTS = 10;
 const PREVIEW_HOVER_DELAY = 220;
-const MORE_SHORTS_BATCH = 10;
+const MORE_SHORTS_BATCH = 20;
 const MORE_ANIME_PER_PAGE = 24;
-const INITIAL_SHORTS_FETCHED = 30;
+const INITIAL_SHORTS_FETCHED = 100;
 
 const FALLBACK_ANIME = [
   {
@@ -79,12 +83,30 @@ const FALLBACK_ANIME = [
 /*                                   Helpers                                  */
 /* -------------------------------------------------------------------------- */
 
-const getTitle = (anime) =>
-  anime?.titleEnglish ||
-  anime?.title ||
-  anime?.titleRomaji ||
-  anime?.anime_title ||
-  "Unknown Anime";
+const getTitle = (anime) => {
+  if (!anime) return "Unknown Anime";
+
+  // AniList style: title is an object { romaji, english, native }
+  if (anime.title && typeof anime.title === "object") {
+    return (
+      anime.title.english ||
+      anime.title.romaji ||
+      anime.title.native ||
+      "Unknown Anime"
+    );
+  }
+
+  // Flat fields from various sources
+  return (
+    anime.titleEnglish ||
+    anime.title_english ||
+    anime.title ||
+    anime.titleRomaji ||
+    anime.title_romaji ||
+    anime.anime_title ||
+    "Unknown Anime"
+  );
+};
 
 const getImage = (anime) =>
   anime?.bannerImage ||
@@ -227,10 +249,10 @@ const getShortViews = (short) => {
 };
 
 const getShortDate = (short) =>
-  short?.created_at ||
-  short?.createdAt ||
   short?.published_at ||
   short?.publishedAt ||
+  short?.created_at ||
+  short?.createdAt ||
   short?.updated_at ||
   null;
 
@@ -308,77 +330,116 @@ const shuffleShorts = (items) => {
 };
 
 /**
- * Splits the (already unique, max 10) homepage Shorts into distinct sections.
- * Every Short is claimed by exactly one section, so nothing is repeated.
- * Sections that would be empty are simply omitted.
+ * Builds homepage Short sections.
+ * - Different sizes that fit the layout: Latest 6, Trending 5, Creator up to 3, Random 6.
+ * - Newest shorts are prioritized (especially in Latest).
+ * - Same short is strongly avoided across sections (only reused if a section would otherwise be empty).
+ * - No section contains more than 3 shorts from the same creator.
+ * - Heavy shuffle so variety stays high.
  */
 const buildShortSections = (shorts) => {
-  const pool = Array.isArray(shorts) ? shorts.slice(0, MAX_HOME_SHORTS) : [];
+  const pool = Array.isArray(shorts) ? shorts.filter(Boolean) : [];
   const empty = { trending: [], latest: [], creator: null, random: [] };
 
   if (!pool.length) return empty;
 
-  const used = new Set();
-  const idOf = (short) => String(getShortId(short));
-  const claim = (items) => {
-    items.forEach((short) => used.add(idOf(short)));
-    return items;
-  };
-  const remaining = () => pool.filter((short) => !used.has(idOf(short)));
   const byViews = (a, b) => getShortViews(b) - getShortViews(a);
   const byNewest = (a, b) => getShortTimestamp(b) - getShortTimestamp(a);
 
-  // Very small collections: one clean section instead of fragments.
-  if (pool.length < 5) {
-    return { ...empty, trending: claim([...pool].sort(byViews)) };
+  const MAX_PER_CREATOR = 3;
+  const usedIds = new Set();
+
+  const idOf = (short) => String(getShortId(short) || "");
+
+  const markUsed = (items) => {
+    items.forEach((short) => {
+      const id = idOf(short);
+      if (id) usedIds.add(id);
+    });
+  };
+
+  const pickWithCreatorLimit = (candidates, maxCount, preferUnused = true) => {
+    const result = [];
+    const counts = new Map();
+
+    const tryPick = (list) => {
+      for (const short of list) {
+        if (result.length >= maxCount) break;
+        const id = idOf(short);
+        if (preferUnused && id && usedIds.has(id)) continue;
+
+        const creatorId = String(getShortCreatorId(short) || `solo-${id}`);
+        const used = counts.get(creatorId) || 0;
+        if (used >= MAX_PER_CREATOR) continue;
+
+        result.push(short);
+        counts.set(creatorId, used + 1);
+      }
+    };
+
+    tryPick(candidates);
+
+    // Only if we still need more, allow previously used shorts
+    if (result.length < maxCount) {
+      tryPick(candidates);
+    }
+
+    return result;
+  };
+
+  // 1. Latest – newest short from each of the first 6 different accounts, then shuffle order
+  const latestByCreator = new Map();
+  [...pool].sort(byNewest).forEach((short) => {
+    const creatorId = String(getShortCreatorId(short) || `solo-${idOf(short)}`);
+    if (!latestByCreator.has(creatorId)) {
+      latestByCreator.set(creatorId, short);
+    }
+  });
+  const latest = shuffleArray(Array.from(latestByCreator.values()).slice(0, 6));
+  markUsed(latest);
+
+  // 2. Trending – most viewed mixed with strong shuffle, up to 5
+  const trendingCandidates = shuffleArray(shuffleArray([...pool].sort(byViews).slice(0, 30)));
+  const trending = pickWithCreatorLimit(trendingCandidates, 5, true);
+  markUsed(trending);
+
+  // 3. Popular creator – one standout creator, max 3 of their shorts
+  let creator = null;
+  const groups = new Map();
+  for (const short of pool) {
+    const id = getShortCreatorId(short);
+    if (!id) continue;
+    const key = String(id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(short);
   }
 
-  // 1. Popular creator: the creator whose Shorts have the most combined views.
-  let creator = null;
+  const rankedCreators = Array.from(groups.values())
+    .map((items) => ({
+      items,
+      totalViews: items.reduce((sum, s) => sum + getShortViews(s), 0),
+    }))
+    .sort((a, b) => b.totalViews - a.totalViews || b.items.length - a.items.length);
 
-  if (pool.length >= 8) {
-    const groups = new Map();
-
-    pool.forEach((short) => {
-      const creatorId = getShortCreatorId(short);
-      if (!creatorId) return;
-      const key = String(creatorId);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(short);
-    });
-
-    const ranked = Array.from(groups.values())
-      .map((items) => ({
-        items,
-        totalViews: items.reduce((sum, item) => sum + getShortViews(item), 0),
-      }))
-      .sort((a, b) => b.items.length - a.items.length || b.totalViews - a.totalViews);
-
-    const best = ranked[0];
-
-    if (best) {
-      const picked = claim([...best.items].sort(byViews).slice(0, 3));
+  if (rankedCreators.length) {
+    const best = rankedCreators[0];
+    const picked = pickWithCreatorLimit(shuffleArray([...best.items].sort(byViews)), MAX_PER_CREATOR, true);
+    if (picked.length) {
       creator = {
         info: getShortCreatorInfo(picked[0]),
         shorts: picked,
-        totalViews: picked.reduce((sum, item) => sum + getShortViews(item), 0),
+        totalViews: picked.reduce((sum, s) => sum + getShortViews(s), 0),
       };
+      markUsed(picked);
     }
   }
 
-  // 2. Trending: most viewed of what is left.
-  const afterCreator = remaining();
-  const trendingCount = Math.min(3, Math.ceil(afterCreator.length * 0.4));
-  const trending = claim([...afterCreator].sort(byViews).slice(0, trendingCount));
-
-  // 3. Latest: newest of what is left (only when Shorts actually carry dates).
-  const afterTrending = remaining();
-  const hasDates = afterTrending.some((short) => getShortTimestamp(short) > 0);
-  const latestCount = hasDates ? Math.min(3, Math.ceil(afterTrending.length * 0.6)) : 0;
-  const latest = claim([...afterTrending].sort(byNewest).slice(0, latestCount));
-
-  // 4. Random: everything else, in the shuffled order it already has.
-  const random = claim(remaining());
+  // 4. Random / discover – multiple strong shuffles, up to 6, prefer unused
+  let mixed = shuffleArray(pool);
+  mixed = shuffleArray(mixed);
+  mixed = shuffleShorts(mixed);
+  mixed = shuffleArray(mixed);
+  const random = pickWithCreatorLimit(mixed, 6, true);
 
   return { trending, latest, creator, random };
 };
@@ -402,6 +463,8 @@ const getShortThumbnail = (short, youtubeId) =>
   short.preview_url ||
   short.previewUrl ||
   short.poster ||
+  short.image ||
+  short.image_url ||
   (youtubeId ? `https://img.youtube.com/vi/${youtubeId}/hqdefault.jpg` : "");
 
 /* -------------------------------------------------------------------------- */
@@ -431,6 +494,65 @@ const SHORT_VARIANTS = {
 /* -------------------------------------------------------------------------- */
 /*                                 Components                                 */
 /* -------------------------------------------------------------------------- */
+
+function HorizontalScroll({ children, className = "" }) {
+  const ref = useRef(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  const update = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    setCanLeft(el.scrollLeft > 8);
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
+  }, []);
+
+  useEffect(() => {
+    update();
+    const el = ref.current;
+    if (!el) return undefined;
+    el.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      el.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [update, children]);
+
+  const scroll = (dir) => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(280, el.clientWidth * 0.7), behavior: "smooth" });
+  };
+
+  return (
+    <div className="relative">
+      {canLeft && (
+        <button
+          type="button"
+          onClick={() => scroll(-1)}
+          aria-label="Scroll left"
+          className="hp-btn hp-btn-secondary absolute left-0 top-1/2 z-10 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full shadow-lg"
+        >
+          <ChevronLeft size={20} />
+        </button>
+      )}
+      {canRight && (
+        <button
+          type="button"
+          onClick={() => scroll(1)}
+          aria-label="Scroll right"
+          className="hp-btn hp-btn-secondary absolute right-0 top-1/2 z-10 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full shadow-lg"
+        >
+          <ChevronRight size={20} />
+        </button>
+      )}
+      <div ref={ref} className={`flex gap-4 overflow-x-auto pb-3 pt-2 ${className}`}>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 function SectionHeading({ eyebrow, title, subtitle, icon: Icon, link, linkLabel = "View all", action }) {
   return (
@@ -535,7 +657,9 @@ function HeroSlider({ animeList }) {
             {activeAnime.score > 0 && (
               <span className="inline-flex items-center gap-1.5 font-bold text-white">
                 <Star size={16} fill="currentColor" style={{ color: "var(--theme-accent)" }} />
-                {(activeAnime.score / 10).toFixed(1)}
+                {Number(activeAnime.score) > 10
+                  ? (Number(activeAnime.score) / 10).toFixed(1)
+                  : Number(activeAnime.score).toFixed(1)}
               </span>
             )}
             {activeAnime.seasonYear && <span>{activeAnime.seasonYear}</span>}
@@ -634,7 +758,9 @@ function AnimeCard({ anime }) {
         {anime.score > 0 && (
           <div className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-lg bg-black/80 px-2.5 py-1.5 text-xs font-bold text-white">
             <Star size={12} fill="currentColor" style={{ color: "var(--theme-accent)" }} />
-            {(anime.score / 10).toFixed(1)}
+            {Number(anime.score) > 10
+              ? (Number(anime.score) / 10).toFixed(1)
+              : Number(anime.score).toFixed(1)}
           </div>
         )}
 
@@ -708,10 +834,10 @@ function ContinueWatchingSection({ progress, loading }) {
     <section className="mx-auto max-w-7xl px-5 py-12 sm:px-8 lg:px-12">
       <SectionHeading eyebrow="Pick up where you left off" title="Continue Watching" subtitle="Your anime journey continues right where you stopped." icon={Clock} link="/my-vault" />
       {loading ? (
-        <div className="flex gap-4 overflow-hidden">{Array.from({ length: 4 }).map((_, i) => <div key={i} className="theme-card h-52 w-72 shrink-0 animate-pulse rounded-2xl" />)}</div>
+        <div className="flex gap-4 overflow-hidden">{Array.from({ length: 5 }).map((_, i) => <div key={i} className="theme-card h-52 w-72 shrink-0 animate-pulse rounded-2xl" />)}</div>
       ) : unfinished.length ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {unfinished.slice(0, 6).map((item) => {
+          {unfinished.slice(0, 5).map((item) => {
             const duration = Number(item.duration_seconds || 0);
             const position = Number(item.position_seconds || 0);
             const percentage = duration > 0 ? Math.min(100, Math.max(0, (position / duration) * 100)) : 0;
@@ -880,7 +1006,7 @@ function CreatorSpotlightSection({ shorts, loading }) {
 function ShortCard({ short, variant = "default", size = "rail" }) {
   const { activeId, setActiveId } = useContext(ShortPreviewContext);
 
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(false);
   const [mediaReady, setMediaReady] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
@@ -890,7 +1016,7 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
   const iframeRef = useRef(null);
   const hoverTimerRef = useRef(null);
   const readyTimerRef = useRef(null);
-  const mutedRef = useRef(true);
+  const mutedRef = useRef(false);
 
   const shortId = getShortId(short);
   const previewId = shortId ? String(shortId) : null;
@@ -914,7 +1040,7 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
 
   // The embed URL never depends on mute state, so toggling sound can never reload it.
   const youtubeEmbedUrl = youtubeId
-    ? `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&mute=1&loop=1&playlist=${youtubeId}&playsinline=1&controls=0&rel=0&modestbranding=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`
+    ? `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&mute=0&loop=1&playlist=${youtubeId}&playsinline=1&controls=0&rel=0&modestbranding=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`
     : "";
 
   const sendYoutubeCommand = useCallback((command) => {
@@ -972,12 +1098,10 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
     if (isYouTube) sendYoutubeCommand(nextMuted ? "mute" : "unMute");
   };
 
-  // Reset to a clean, muted state whenever this card stops being the active preview.
+  // Reset media state when this card stops being the active preview (keep mute preference).
   useEffect(() => {
     if (isActive) return;
     window.clearTimeout(readyTimerRef.current);
-    mutedRef.current = true;
-    setMuted(true);
     setMediaReady(false);
   }, [isActive]);
 
@@ -1008,12 +1132,21 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
             <img
               src={thumbnail}
               alt={title}
-              loading="lazy"
+              loading="eager"
               onError={() => setThumbnailFailed(true)}
-              className={`absolute inset-0 h-full w-full object-cover transition duration-500 ${showMedia ? "opacity-0" : "opacity-100 group-hover:scale-105"}`}
+              className="absolute inset-0 h-full w-full object-cover transition duration-500"
+            />
+          ) : isDirectVideo ? (
+            <video
+              src={videoUrl}
+              muted
+              playsInline
+              preload="metadata"
+              className="absolute inset-0 h-full w-full object-cover"
+              onLoadedData={(e) => { try { e.currentTarget.currentTime = 0.1; } catch {} }}
             />
           ) : (
-            <div className={`hp-fallback absolute inset-0 flex flex-col items-center justify-center p-4 text-center transition-opacity duration-300 ${showMedia ? "opacity-0" : "opacity-100"}`}>
+            <div className="hp-fallback absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
               <Clapperboard size={32} className="hp-accent mb-3" aria-hidden="true" />
               <span className="line-clamp-3 text-sm font-bold">{title}</span>
             </div>
@@ -1039,7 +1172,7 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
             <video
               ref={videoRef}
               src={videoUrl}
-              muted
+              muted={false}
               loop
               autoPlay
               playsInline
@@ -1129,9 +1262,9 @@ function TrendingShortsSection({ shorts, loading }) {
       />
 
       {loading ? (
-        <ShortsSkeleton count={3} size="ranked" />
+        <ShortsSkeleton count={5} size="ranked" />
       ) : (
-        <div className="flex gap-6 overflow-x-auto pb-5 pt-2 sm:gap-10">
+        <HorizontalScroll className="sm:gap-10">
           {shorts.map((short, index) => (
             <div key={getShortId(short)} className="flex shrink-0 items-end">
               <span aria-hidden="true" className="hp-rank-number -mr-4 select-none pb-14 text-[96px] font-black leading-none sm:text-[120px]">
@@ -1140,7 +1273,7 @@ function TrendingShortsSection({ shorts, loading }) {
               <ShortCard short={short} variant="trending" size="ranked" />
             </div>
           ))}
-        </div>
+        </HorizontalScroll>
       )}
     </section>
   );
@@ -1156,20 +1289,20 @@ function LatestShortsSection({ shorts, loading }) {
         <SectionHeading
           eyebrow="Just uploaded"
           title="Latest Shorts"
-          subtitle="Fresh uploads from creators, newest first."
+          subtitle="Newest Short from each of the first six accounts."
           icon={Zap}
           link="/shorts"
           linkLabel="See all Shorts"
         />
 
         {loading ? (
-          <ShortsSkeleton count={3} />
+          <ShortsSkeleton count={6} />
         ) : (
-          <div className="flex gap-4 overflow-x-auto pb-3 pt-2">
+          <HorizontalScroll>
             {shorts.map((short) => (
               <ShortCard key={getShortId(short)} short={short} variant="fresh" size="rail" />
             ))}
-          </div>
+          </HorizontalScroll>
         )}
       </div>
     </section>
@@ -1218,11 +1351,11 @@ function CreatorShortsSection({ creator }) {
           </Link>
         </div>
 
-        <div className="flex gap-4 overflow-x-auto pb-3 pt-2">
+        <HorizontalScroll>
           {shorts.map((short) => (
             <ShortCard key={getShortId(short)} short={short} variant="creator" size="rail" />
           ))}
-        </div>
+        </HorizontalScroll>
       </div>
     </section>
   );
@@ -1257,11 +1390,11 @@ function RandomShortsSection({ shorts, pool }) {
           }
         />
 
-        <div className="flex gap-4 overflow-x-auto pb-3 pt-2">
+        <HorizontalScroll>
           {shorts.map((short) => (
             <ShortCard key={getShortId(short)} short={short} variant="random" size="compact" />
           ))}
-        </div>
+        </HorizontalScroll>
       </div>
     </section>
   );
@@ -1300,13 +1433,162 @@ function MoreShortsSection({ shorts, index = 0 }) {
           linkLabel="Watch more"
         />
 
-        <div className="flex gap-4 overflow-x-auto pb-3 pt-2">
+        <HorizontalScroll>
           {shorts.map((short) => (
             <ShortCard key={getShortId(short)} short={short} size="rail" />
           ))}
-        </div>
+        </HorizontalScroll>
       </div>
     </section>
+  );
+}
+
+// Sections fetched while searching from Home (characters and studios live on /search).
+const HOME_SEARCH_KEYS = ["anime", "shorts", "creators"];
+
+// Search results use their own shape; map them to what Home's ShortCard expects.
+const toHomeShort = (item) => ({
+  id: item.id,
+  user_id: item.userId,
+  creator_id: item.userId,
+  title: item.title,
+  caption: item.caption,
+  video_url: item.videoUrl,
+  thumbnail_url: item.thumbnail,
+  viewCount: item.views,
+  published_at: item.publishedAt,
+  profile: item.creator
+    ? {
+        id: item.userId,
+        username: (item.creator.username || "").replace(/^@/, ""),
+        display_name: item.creator.name,
+        avatar_url: item.creator.avatarUrl,
+      }
+    : null,
+});
+
+function SearchSectionError({ message, onRetry }) {
+  return (
+    <div role="alert" className="theme-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3">
+      <span className="text-sm">{message}</span>
+      <button type="button" onClick={onRetry} className="hp-btn hp-btn-secondary rounded-lg px-3 py-1.5 text-xs font-bold">Try again</button>
+    </div>
+  );
+}
+
+function LiveSearchResults({ query, onClear }) {
+  const { sections, retry } = useSearchResults({
+    q: query,
+    type: "all",
+    genre: "",
+    sort: "relevance",
+    only: HOME_SEARCH_KEYS,
+  });
+
+  const encoded = encodeURIComponent(query);
+  const shorts = useMemo(() => sections.shorts.items.map(toHomeShort), [sections.shorts.items]);
+
+  const settled = HOME_SEARCH_KEYS.every((key) => ["success", "error"].includes(sections[key].status));
+  const hasAny = HOME_SEARCH_KEYS.some((key) => sections[key].items.length > 0);
+  const anyError = HOME_SEARCH_KEYS.some((key) => sections[key].status === "error");
+  const noResults = settled && !hasAny && !anyError;
+
+  const isVisible = (key) =>
+    sections[key].status === "loading" ||
+    sections[key].status === "error" ||
+    sections[key].items.length > 0;
+
+  return (
+    <div className="mx-auto min-h-[60vh] max-w-7xl px-5 py-10 sm:px-8 lg:px-12">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <p className="hp-accent text-[11px] font-extrabold uppercase tracking-[0.22em]">Searching Anime Vault</p>
+          <h1 className="hp-heading mt-2 break-words text-2xl font-black tracking-tight sm:text-3xl">Results for “{query}”</h1>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={onClear} className="hp-btn hp-btn-secondary rounded-xl px-4 py-2.5 text-xs font-bold">Clear search</button>
+          <Link to={`/search?q=${encoded}`} className="hp-btn hp-btn-primary group inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold">
+            All results <ArrowRight size={15} className="transition group-hover:translate-x-1" />
+          </Link>
+        </div>
+      </div>
+
+      <p className="sr-only" role="status" aria-live="polite">
+        {noResults ? `No results for ${query}` : settled ? "Results updated" : "Searching"}
+      </p>
+
+      {isVisible("anime") && (
+        <section className="py-8">
+          <SectionHeading eyebrow="Matching anime" title="Anime" icon={Sparkles} link={`/search?q=${encoded}&type=anime`} linkLabel="See all" />
+          {sections.anime.status === "error" ? (
+            <SearchSectionError message={sections.anime.error} onRetry={() => retry("anime")} />
+          ) : sections.anime.status === "loading" ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              {Array.from({ length: 6 }).map((_, i) => <div key={i} className="theme-card aspect-[3/4.2] animate-pulse rounded-2xl" />)}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              {sections.anime.items.map((item) => <AnimeCard key={item.id} anime={item} />)}
+            </div>
+          )}
+        </section>
+      )}
+
+      {isVisible("shorts") && (
+        <section className="py-8">
+          <SectionHeading eyebrow="Matching Shorts" title="Shorts" icon={Clapperboard} link={`/search?q=${encoded}&type=shorts`} linkLabel="See all" />
+          {sections.shorts.status === "error" ? (
+            <SearchSectionError message={sections.shorts.error} onRetry={() => retry("shorts")} />
+          ) : sections.shorts.status === "loading" ? (
+            <ShortsSkeleton count={5} />
+          ) : (
+            <div className="flex gap-4 overflow-x-auto pb-5 pt-2">
+              {shorts.map((short) => <ShortCard key={short.id} short={short} size="rail" />)}
+            </div>
+          )}
+        </section>
+      )}
+
+      {isVisible("creators") && (
+        <section className="py-8">
+          <SectionHeading eyebrow="Matching creators" title="Creators" icon={Users} link={`/search?q=${encoded}&type=creators`} linkLabel="See all" />
+          {sections.creators.status === "error" ? (
+            <SearchSectionError message={sections.creators.error} onRetry={() => retry("creators")} />
+          ) : sections.creators.status === "loading" ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+              {Array.from({ length: 6 }).map((_, i) => <div key={i} className="theme-card h-44 animate-pulse rounded-2xl" />)}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+              {sections.creators.items.map((creator) => (
+                <Link key={creator.id} to={`/channel/${encodeURIComponent(creator.id)}`} className="theme-card group flex flex-col items-center rounded-2xl border p-5 text-center transition hover:-translate-y-1">
+                  <div className="mb-4 h-20 w-20 overflow-hidden rounded-full border-2 p-1" style={{ borderColor: "var(--theme-primary)" }}>
+                    <div className="hp-avatar-inner flex h-full w-full items-center justify-center overflow-hidden rounded-full">
+                      {creator.avatarUrl ? <img src={creator.avatarUrl} alt={creator.name} loading="lazy" className="h-full w-full object-cover" onError={(event) => { event.currentTarget.style.display = "none"; }} /> : <span className="hp-accent text-2xl font-black">{creator.initial}</span>}
+                    </div>
+                  </div>
+                  <h3 className="creator-name w-full truncate text-sm font-bold">{creator.name}</h3>
+                  <p className="hp-muted mt-1 w-full truncate text-xs">{creator.username || "AnimeVault creator"}</p>
+                  <span className="hp-accent mt-4 inline-flex items-center gap-1 text-[11px] font-bold">{creator.shortCount} {creator.shortCount === 1 ? "Short" : "Shorts"} <ArrowUpRight size={13} /></span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {noResults && (
+        <div className="theme-card mx-auto max-w-xl rounded-2xl border px-6 py-12 text-center">
+          <h2 className="text-lg font-black">No results for “{query}”</h2>
+          <p className="hp-muted mx-auto mt-2 max-w-sm text-sm leading-6">Check the spelling, try a shorter search, or try the original or English title.</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <button type="button" onClick={onClear} className="hp-btn hp-btn-secondary rounded-xl px-5 py-2.5 text-xs font-bold">Clear search</button>
+            <Link to={`/search?q=${encoded}`} className="hp-btn hp-btn-primary rounded-xl px-5 py-2.5 text-xs font-bold">Open full search</Link>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1348,6 +1630,12 @@ export default function Home() {
 
   const watchProgress = useAnimeStore((state) => state.watchProgress);
   const fetchWatchProgress = useAnimeStore((state) => state.fetchWatchProgress);
+
+  // Live search: what you type in the search box replaces the page content with results.
+  const liveQuery = useSearchStore((state) => state.liveQuery);
+  const setLiveQuery = useSearchStore((state) => state.setLiveQuery) ?? (() => {});
+  const searchText = (liveQuery ?? "").trim();
+  const isSearching = searchText.length >= 2;
 
   const previewContext = useMemo(
     () => ({ activeId: activePreviewId, setActiveId: setActivePreviewId }),
@@ -1489,7 +1777,7 @@ export default function Home() {
   const loadHomeShorts = useCallback(async () => {
     setShortsLoading(true);
     try {
-      const result = await shortService.getPublishedShorts({ limit: 30, offset: 0 });
+      const result = await shortService.getPublishedShorts({ limit: 100, offset: 0 });
       if (!result?.success) throw new Error(result?.error || "Unable to load published Shorts.");
 
       const publishedShorts = Array.isArray(result.shorts) ? result.shorts : [];
@@ -1507,7 +1795,18 @@ export default function Home() {
         return { ...short, creator_id: creatorId, profile: (creatorId && profileMap.get(creatorId)) || short.profile || short.creator || null };
       });
 
-      const randomized = shuffleShorts(shortsWithProfiles).slice(0, MAX_HOME_SHORTS);
+      // Newest always included, then the rest are thoroughly mixed so different shorts appear.
+      const newestFirst = [...shortsWithProfiles].sort(
+        (a, b) => getShortTimestamp(b) - getShortTimestamp(a)
+      );
+      const guaranteed = newestFirst.slice(0, GUARANTEED_FRESH_SHORTS);
+      const guaranteedIds = new Set(guaranteed.map((item) => String(getShortId(item))));
+      let others = shortsWithProfiles.filter((item) => !guaranteedIds.has(String(getShortId(item))));
+      // Multiple shuffle passes for stronger mixing
+      others = shuffleShorts(others);
+      others = shuffleArray(others);
+      others = shuffleArray(others);
+      const randomized = [...guaranteed, ...others].slice(0, MAX_HOME_SHORTS);
 
       const shortsWithViews = await Promise.all(randomized.map(async (short) => {
         const id = getShortId(short);
@@ -1524,6 +1823,8 @@ export default function Home() {
       }));
 
       setShorts(shortsWithViews);
+      // Start infinite-scroll offset from the number we actually received so nothing is skipped.
+      shortsOffsetRef.current = publishedShorts.length;
     } catch (err) {
       console.error("Home Shorts error:", err);
       setShorts([]);
@@ -1647,7 +1948,7 @@ export default function Home() {
           });
 
           newShorts = await Promise.all(
-            shuffleShorts(withProfiles).slice(0, MORE_SHORTS_BATCH).map(async (item) => {
+            shuffleArray(shuffleShorts(withProfiles)).slice(0, MORE_SHORTS_BATCH).map(async (item) => {
               const id = getShortId(item);
               if (!id || typeof shortService.getViewCount !== "function") return item;
 
@@ -1705,7 +2006,12 @@ export default function Home() {
 
     observer.observe(node);
     return () => observer.disconnect();
-  }, [feedReady, hasMore, loadingMore, loadMoreError, loadMore, extraBlocks.length]);
+  }, [feedReady, hasMore, loadingMore, loadMoreError, loadMore, extraBlocks.length, isSearching]);
+
+  // The page content is replaced when a search starts, so start from the top.
+  useEffect(() => {
+    if (isSearching) window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  }, [isSearching]);
 
   // Stop any running preview when the tab is hidden.
   useEffect(() => {
@@ -1732,6 +2038,20 @@ export default function Home() {
   return (
     <ShortPreviewContext.Provider value={previewContext}>
       <main id="home-page" className="theme-bg min-h-screen overflow-hidden">
+        {/* The navbar search box is hidden below 1024px, so phones get one here. */}
+        <div className="px-5 pt-5 sm:px-8 lg:hidden">
+          <SearchBox
+            variant="page"
+            initialValue={liveQuery}
+            onLiveChange={setLiveQuery}
+            placeholder="Search anime, Shorts, creators…"
+          />
+        </div>
+
+        {isSearching ? (
+          <LiveSearchResults query={searchText} onClear={() => setLiveQuery("")} />
+        ) : (
+        <>
         <HeroSlider animeList={uniqueAnime} />
 
         {error && (
@@ -1742,6 +2062,13 @@ export default function Home() {
         )}
 
         <AnimeSection title="Featured anime" subtitle="Fresh picks to get your next anime adventure started." eyebrow="Handpicked discovery" icon={Sparkles} animeList={featuredAnime} loading={loading} viewAllTo="/trending" />
+
+        {showLatestShorts && (
+          <>
+            <Divider />
+            <LatestShortsSection shorts={shortSections.latest} loading={shortsLoading} />
+          </>
+        )}
 
         {showTrendingShorts && (
           <>
@@ -1764,13 +2091,6 @@ export default function Home() {
         <ChannelActivitySection activities={channelActivities} loading={activityLoading} />
         <Divider />
         <ContinueWatchingSection progress={watchProgress} loading={watchProgressLoading} />
-
-        {showLatestShorts && (
-          <>
-            <Divider />
-            <LatestShortsSection shorts={shortSections.latest} loading={shortsLoading} />
-          </>
-        )}
 
         <Divider />
         <AnimeSection title="Trending right now" subtitle="Anime getting attention from fans." animeList={trendingAnime} loading={loading} viewAllTo="/trending" />
@@ -1852,6 +2172,8 @@ export default function Home() {
             </div>
           </div>
         </section>
+        )}
+        </>
         )}
 
         <style>{`

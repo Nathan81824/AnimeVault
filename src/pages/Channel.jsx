@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
@@ -23,12 +22,16 @@ import {
   Camera,
   Heart,
   MessageCircle,
+  X,
 } from 'lucide-react'
 
 import { supabase } from '../lib/supabase'
 import { useAuthStore } from '../features/auth/authStore'
 import channelService from '../features/channel/services/channelService'
 import profileService from '../features/profile/profileService'
+
+const HOME_SHORTS_COUNT = 5
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024
 
 function getErrorMessage(error) {
   return error?.message || 'Something went wrong. Please try again.'
@@ -61,6 +64,35 @@ function formatDate(value) {
   })
 }
 
+function formatDuration(value) {
+  if (typeof value === 'string' && value.trim()) return value
+
+  const seconds = Math.round(Number(value) || 0)
+
+  if (seconds <= 0) return ''
+
+  const minutes = Math.floor(seconds / 60)
+  const rest = String(seconds % 60).padStart(2, '0')
+
+  return `${minutes}:${rest}`
+}
+
+function getProfileImage(profile, type = 'avatar') {
+  if (!profile) return ''
+
+  if (type === 'banner') {
+    return profile.bannerUrl || profile.banner_url || ''
+  }
+
+  return (
+    profile.avatarUrl ||
+    profile.avatar_url ||
+    profile.profilePicture ||
+    profile.profile_picture ||
+    ''
+  )
+}
+
 function getYouTubeVideoId(url) {
   if (!url) return null
 
@@ -73,9 +105,7 @@ function getYouTubeVideoId(url) {
     }
 
     if (
-      host === 'youtube.com' ||
-      host === 'm.youtube.com' ||
-      host === 'music.youtube.com'
+      ['youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(host)
     ) {
       if (parsed.pathname === '/watch') {
         return parsed.searchParams.get('v')
@@ -100,7 +130,6 @@ function getEmbedUrl(url) {
   try {
     const parsed = new URL(url)
     const host = parsed.hostname.replace(/^www\./, '')
-
     const youtubeId = getYouTubeVideoId(url)
 
     if (youtubeId) {
@@ -140,18 +169,6 @@ async function getShortStatistics(shortId, short) {
       .eq('short_id', shortId),
   ])
 
-  if (viewsResult.error) {
-    console.error('Could not load Short views:', viewsResult.error)
-  }
-
-  if (likesResult.error) {
-    console.error('Could not load Short likes:', likesResult.error)
-  }
-
-  if (commentsResult.error) {
-    console.error('Could not load Short comments:', commentsResult.error)
-  }
-
   return {
     ...short,
     viewCount: viewsResult.error
@@ -166,6 +183,10 @@ async function getShortStatistics(shortId, short) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Pieces                                                              */
+/* ------------------------------------------------------------------ */
+
 function ChannelAvatar({
   src,
   name,
@@ -175,17 +196,25 @@ function ChannelAvatar({
   fileInputRef,
   onFileChange,
 }) {
+  const [imageFailed, setImageFailed] = useState(false)
+
+  useEffect(() => {
+    setImageFailed(false)
+  }, [src])
+
   return (
-    <div className="relative h-28 w-28 shrink-0 sm:h-36 sm:w-36">
-      <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full border-[5px] border-[#17100b] bg-gradient-to-br from-orange-400 via-orange-600 to-amber-800 text-4xl font-black text-white shadow-[0_0_35px_rgba(249,115,22,0.25)] sm:text-5xl">
-        {src ? (
+    <div className="cn-avatar-wrap">
+      <div className="cn-avatar">
+        {src && !imageFailed ? (
           <img
             src={src}
-            alt={`${name || 'Channel'} avatar`}
-            className="h-full w-full object-cover"
+            alt={`${name || 'Channel'} profile picture`}
+            onError={() => setImageFailed(true)}
           />
         ) : (
-          <span>{name?.charAt(0)?.toUpperCase() || 'A'}</span>
+          <span aria-hidden="true">
+            {name?.charAt(0)?.toUpperCase() || 'A'}
+          </span>
         )}
       </div>
 
@@ -196,20 +225,23 @@ function ChannelAvatar({
             onClick={onUploadClick}
             disabled={uploading}
             title="Change channel picture"
-            className="absolute bottom-1 right-1 flex h-10 w-10 items-center justify-center rounded-full border-[3px] border-[#17100b] bg-orange-500 text-white shadow-lg transition hover:scale-105 hover:bg-orange-400 disabled:opacity-60"
+            aria-label="Change channel picture"
+            className="cn-avatar-edit"
           >
             {uploading ? (
-              <LoaderCircle size={17} className="animate-spin" />
+              <LoaderCircle size={17} className="cn-spin" aria-hidden="true" />
             ) : (
-              <Camera size={17} />
+              <Camera size={17} aria-hidden="true" />
             )}
           </button>
 
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
-            className="hidden"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="cn-hidden"
+            tabIndex={-1}
+            aria-hidden="true"
             onChange={onFileChange}
           />
         </>
@@ -220,24 +252,19 @@ function ChannelAvatar({
 
 function ChannelStat({ icon: Icon, label, value }) {
   return (
-    <div className="group flex items-center gap-4 rounded-2xl border border-orange-500/10 bg-[#1b120b] p-4 transition duration-300 hover:border-orange-500/35 hover:bg-orange-500/[0.07]">
-      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-orange-400/15 bg-orange-500/10 text-orange-400 transition group-hover:bg-orange-500/20">
-        <Icon size={21} />
-      </div>
-
-      <div className="min-w-0">
-        <p className="text-xl font-black tracking-tight text-white">
-          {formatCount(value)}
-        </p>
-        <p className="mt-0.5 text-xs font-medium text-orange-100/50">
-          {label}
-        </p>
+    <div className="cn-stat">
+      <span className="cn-stat-icon">
+        <Icon size={20} aria-hidden="true" />
+      </span>
+      <div>
+        <p className="cn-stat-value">{formatCount(value)}</p>
+        <p className="cn-stat-label">{label}</p>
       </div>
     </div>
   )
 }
 
-function ShortCard({ short }) {
+function ChannelShortCard({ short }) {
   const [thumbnailFailed, setThumbnailFailed] = useState(false)
 
   const videoUrl =
@@ -273,87 +300,71 @@ function ShortCard({ short }) {
     videoUrl && /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(videoUrl)
 
   const showThumbnail = thumbnail && !thumbnailFailed
+  const duration = formatDuration(short.duration)
+  const title = short.title || 'Untitled Short'
 
   return (
-    <article className="group min-w-0 overflow-hidden rounded-2xl border border-orange-500/10 bg-[#1b120b] transition duration-300 hover:-translate-y-1 hover:border-orange-500/40 hover:shadow-[0_15px_40px_rgba(249,115,22,0.12)]">
+    <article className="cn-short">
       <Link
         to={`/shorts?id=${short.id}`}
-        className="relative block aspect-[9/16] max-h-[390px] overflow-hidden bg-[#100a05]"
+        className="cn-short-media"
+        aria-label={`Watch ${title}`}
       >
         {showThumbnail ? (
           <img
             src={thumbnail}
-            alt={short.title || 'Short thumbnail'}
+            alt=""
             loading="lazy"
+            decoding="async"
             onError={() => setThumbnailFailed(true)}
-            className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
           />
         ) : isDirectVideo ? (
-          <video
-            src={videoUrl}
-            muted
-            playsInline
-            preload="metadata"
-            className="h-full w-full object-cover"
-          />
+          <video src={videoUrl} muted playsInline preload="metadata" />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-orange-950 via-[#4a2109] to-black">
-            <Clapperboard size={44} className="text-orange-400/70" />
-            <span className="text-xs font-bold text-orange-100/50">
-              Preview unavailable
-            </span>
+          <div className="cn-short-fallback">
+            <Clapperboard size={40} aria-hidden="true" />
+            <span>Preview unavailable</span>
           </div>
         )}
 
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20 opacity-80 transition group-hover:opacity-100" />
+        <span className="cn-short-scrim" aria-hidden="true" />
 
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="flex h-14 w-14 scale-90 items-center justify-center rounded-full border border-white/20 bg-orange-500/90 text-white opacity-0 shadow-xl backdrop-blur-md transition duration-300 group-hover:scale-100 group-hover:opacity-100">
-            <Play size={22} fill="currentColor" />
-          </div>
-        </div>
+        <span className="cn-short-play" aria-hidden="true">
+          <Play size={22} fill="currentColor" />
+        </span>
 
-        <div className="absolute left-3 top-3 flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-white backdrop-blur-md">
-          <Play size={10} fill="currentColor" />
+        <span className="cn-short-tag">
+          <Play size={10} fill="currentColor" aria-hidden="true" />
           Short
-        </div>
+        </span>
 
-        {short.duration && (
-          <div className="absolute bottom-3 right-3 rounded-md border border-white/10 bg-black/70 px-2 py-1 text-[10px] font-bold text-white backdrop-blur-md">
-            {short.duration}
-          </div>
-        )}
+        {duration && <span className="cn-short-duration">{duration}</span>}
       </Link>
 
-      <div className="p-3.5 sm:p-4">
-        <h3 className="line-clamp-2 text-sm font-bold leading-5 text-white transition group-hover:text-orange-300">
-          {short.title || 'Untitled Short'}
-        </h3>
+      <div className="cn-short-body">
+        <h3>{title}</h3>
 
-        {short.caption && (
-          <p className="mt-2 line-clamp-2 text-xs leading-5 text-orange-100/50">
-            {short.caption}
-          </p>
-        )}
+        {short.caption && <p className="cn-short-caption">{short.caption}</p>}
 
-        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-orange-500/10 pt-3 text-[11px] text-orange-100/50">
-          <span className="flex items-center gap-1.5">
-            <Eye size={13} />
-            {formatCount(short.viewCount)} views
+        <div className="cn-short-stats">
+          <span>
+            <Eye size={13} aria-hidden="true" />
+            {formatCount(short.viewCount)}
+            <span className="cn-sr-only"> views</span>
           </span>
-
-          <span className="flex items-center gap-1.5">
-            <Heart size={13} />
-            {formatCount(short.likeCount)} likes
+          <span>
+            <Heart size={13} aria-hidden="true" />
+            {formatCount(short.likeCount)}
+            <span className="cn-sr-only"> likes</span>
           </span>
-
-          <span className="flex items-center gap-1.5">
-            <MessageCircle size={13} />
-            {formatCount(short.commentsCount)} comments
+          <span>
+            <MessageCircle size={13} aria-hidden="true" />
+            {formatCount(short.commentsCount)}
+            <span className="cn-sr-only"> comments</span>
           </span>
         </div>
 
-        <p className="mt-3 text-[11px] text-orange-100/35">
+        <p className="cn-short-date">
           {formatDate(short.publishedAt || short.createdAt)}
         </p>
 
@@ -362,10 +373,10 @@ function ShortCard({ short }) {
             href={videoUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-orange-400 transition hover:text-orange-300"
+            className="cn-short-link"
           >
             Open original video
-            <ExternalLink size={12} />
+            <ExternalLink size={12} aria-hidden="true" />
           </a>
         )}
 
@@ -374,10 +385,10 @@ function ShortCard({ short }) {
             href={videoUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-orange-400 transition hover:text-orange-300"
+            className="cn-short-link"
           >
             Watch original
-            <ExternalLink size={12} />
+            <ExternalLink size={12} aria-hidden="true" />
           </a>
         )}
       </div>
@@ -387,23 +398,17 @@ function ShortCard({ short }) {
 
 function EmptyState({ isOwner, title, description }) {
   return (
-    <div className="flex min-h-[280px] flex-col items-center justify-center rounded-3xl border border-dashed border-orange-500/25 bg-gradient-to-b from-orange-500/[0.08] to-transparent px-5 text-center">
-      <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-orange-400/20 bg-orange-500/10 text-orange-400 shadow-lg">
-        <Clapperboard size={29} />
-      </div>
+    <div className="cn-empty">
+      <span className="cn-empty-icon">
+        <Clapperboard size={28} aria-hidden="true" />
+      </span>
 
-      <h3 className="text-lg font-black text-white">{title}</h3>
-
-      <p className="mt-2 max-w-sm text-sm leading-6 text-orange-100/50">
-        {description}
-      </p>
+      <h3>{title}</h3>
+      <p>{description}</p>
 
       {isOwner && (
-        <Link
-          to="/upload"
-          className="mt-6 flex items-center gap-2 rounded-xl bg-orange-500 px-5 py-3 text-sm font-bold text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-orange-400"
-        >
-          <Plus size={17} />
+        <Link to="/upload" className="cn-btn cn-btn-primary">
+          <Plus size={17} aria-hidden="true" />
           Create your first Short
         </Link>
       )}
@@ -411,12 +416,92 @@ function EmptyState({ isOwner, title, description }) {
   )
 }
 
+function SectionHeading({ icon: Icon, title, subtitle, action }) {
+  return (
+    <div className="cn-section-head">
+      <div className="cn-section-title">
+        {Icon ? (
+          <span className="cn-section-icon">
+            <Icon size={20} aria-hidden="true" />
+          </span>
+        ) : (
+          <span className="cn-section-bar" aria-hidden="true" />
+        )}
+        <div>
+          <h2>{title}</h2>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+      </div>
+      {action}
+    </div>
+  )
+}
+
+function PageSkeleton() {
+  return (
+    <main className="cn-page" aria-busy="true">
+      <div className="cn-container" role="status" aria-label="Loading channel">
+        <div className="cn-hero" aria-hidden="true">
+          <div className="cn-banner cn-skel" />
+          <div className="cn-hero-body">
+            <div className="cn-hero-main">
+              <span className="cn-skel cn-skel-avatar" />
+              <div className="cn-skel-lines">
+                <span className="cn-skel cn-skel-line cn-w-50" />
+                <span className="cn-skel cn-skel-line cn-w-30" />
+                <span className="cn-skel cn-skel-line cn-w-80" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="cn-stats" aria-hidden="true">
+          {[0, 1, 2, 3].map((item) => (
+            <span key={item} className="cn-skel cn-skel-stat" />
+          ))}
+        </div>
+
+        <div className="cn-grid" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((item) => (
+            <span key={item} className="cn-skel cn-skel-card" />
+          ))}
+        </div>
+
+        <span className="cn-sr-only">Loading channel...</span>
+      </div>
+      <style>{styles}</style>
+    </main>
+  )
+}
+
+function StateScreen({ icon: Icon, title, message, children }) {
+  return (
+    <main className="cn-page">
+      <div className="cn-state">
+        <span className="cn-state-icon">
+          <Icon size={36} aria-hidden="true" />
+        </span>
+        <h2>{title}</h2>
+        <p>{message}</p>
+        {children}
+      </div>
+      <style>{styles}</style>
+    </main>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* Page                                                                */
+/* ------------------------------------------------------------------ */
+
 export default function Channel() {
   const { userId } = useParams()
-  const { user } = useAuthStore()
+  const user = useAuthStore((state) => state.user)
 
   const fileInputRef = useRef(null)
   const bannerInputRef = useRef(null)
+  const requestRef = useRef(0)
+  const mountedRef = useRef(false)
 
   const [channel, setChannel] = useState(null)
   const [activeTab, setActiveTab] = useState('home')
@@ -424,74 +509,125 @@ export default function Channel() {
   const [subscriptionLoading, setSubscriptionLoading] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [uploadingBanner, setUploadingBanner] = useState(false)
+  const [bannerFailed, setBannerFailed] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
-  const loadChannel = useCallback(async () => {
-    if (!userId) {
-      setError('Channel could not be found.')
-      setLoading(false)
-      return
+  const loadChannel = useCallback(
+    async ({ silent = false } = {}) => {
+      const requestId = ++requestRef.current
+
+      if (!userId) {
+        setError('Channel could not be found.')
+        setLoading(false)
+        return
+      }
+
+      if (!silent) setLoading(true)
+      setError('')
+
+      try {
+        const result = await channelService.getChannel(userId, user?.id)
+
+        if (result?.error) throw result.error
+
+        const loadedChannel = result?.data || result
+
+        if (!mountedRef.current || requestId !== requestRef.current) return
+
+        if (!loadedChannel?.profile) {
+          setChannel(null)
+          return
+        }
+
+        const channelShorts = loadedChannel.shorts || []
+
+        const shortsWithStatistics = await Promise.all(
+          channelShorts.map((short) => getShortStatistics(short.id, short)),
+        )
+
+        if (!mountedRef.current || requestId !== requestRef.current) return
+
+        const totalViews = shortsWithStatistics.reduce(
+          (total, short) => total + Number(short.viewCount || 0),
+          0,
+        )
+
+        const totalLikes = shortsWithStatistics.reduce(
+          (total, short) => total + Number(short.likeCount || 0),
+          0,
+        )
+
+        const totalComments = shortsWithStatistics.reduce(
+          (total, short) => total + Number(short.commentsCount || 0),
+          0,
+        )
+
+        setChannel({
+          ...loadedChannel,
+          profile: {
+            ...loadedChannel.profile,
+            avatarUrl: getProfileImage(loadedChannel.profile, 'avatar'),
+            bannerUrl: getProfileImage(loadedChannel.profile, 'banner'),
+          },
+          shorts: shortsWithStatistics,
+          totalViews,
+          totalLikes,
+          totalComments,
+        })
+      } catch (err) {
+        if (!mountedRef.current || requestId !== requestRef.current) return
+
+        setError(getErrorMessage(err))
+        setChannel(null)
+      } finally {
+        if (mountedRef.current && requestId === requestRef.current) {
+          setLoading(false)
+        }
+      }
+    },
+    [userId, user?.id],
+  )
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
     }
+  }, [])
 
-    setLoading(true)
-    setError('')
-
-    try {
-      const result = await channelService.getChannel(userId, user?.id)
-
-      if (result?.error) throw result.error
-
-      const loadedChannel = result?.data || result
-      const channelShorts = loadedChannel.shorts || []
-
-      const shortsWithStatistics = await Promise.all(
-        channelShorts.map((short) => getShortStatistics(short.id, short)),
-      )
-
-      const totalViews = shortsWithStatistics.reduce(
-        (total, short) => total + Number(short.viewCount || 0),
-        0,
-      )
-
-      const totalLikes = shortsWithStatistics.reduce(
-        (total, short) => total + Number(short.likeCount || 0),
-        0,
-      )
-
-      const totalComments = shortsWithStatistics.reduce(
-        (total, short) => total + Number(short.commentsCount || 0),
-        0,
-      )
-
-      setChannel({
-        ...loadedChannel,
-        shorts: shortsWithStatistics,
-        totalViews,
-        totalLikes,
-        totalComments,
-      })
-    } catch (err) {
-      setError(getErrorMessage(err))
-      setChannel(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [userId, user?.id])
+  // A different channel starts from the Home tab with clean messages.
+  useEffect(() => {
+    setActiveTab('home')
+    setSuccess('')
+  }, [userId])
 
   useEffect(() => {
     loadChannel()
   }, [loadChannel])
 
-  const uploadChannelImage = async (file, type) => {
-    if (!file || !user?.id || user.id !== channel?.profile?.id) return
+  useEffect(() => {
+    setBannerFailed(false)
+  }, [channel?.profile?.bannerUrl])
 
-    if (!file.type.startsWith('image/')) {
-      setError('Please select an image file.')
+  useEffect(() => {
+    if (!success) return undefined
+
+    const timer = window.setTimeout(() => setSuccess(''), 4500)
+    return () => window.clearTimeout(timer)
+  }, [success])
+
+  const uploadChannelImage = async (file, type) => {
+    if (!file || !user?.id || user.id !== channel?.profile?.id) {
       return
     }
 
-    if (file.size > 5 * 1024 * 1024) {
+    if (!file.type.startsWith('image/')) {
+      setError('Please select a valid image file.')
+      return
+    }
+
+    if (file.size > MAX_IMAGE_SIZE) {
       setError('Your image must be smaller than 5MB.')
       return
     }
@@ -519,9 +655,14 @@ export default function Channel() {
         throw new Error('Your session is invalid. Please sign in again.')
       }
 
-      const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg'
+      const extension =
+        file.name.split('.').pop()?.toLowerCase() || 'jpg'
 
-      const filePath = `${authenticatedUser.id}/${isBanner ? 'banner' : 'channel'}-${Date.now()}.${extension}`
+      const safeExtension = /^[a-z0-9]+$/.test(extension)
+        ? extension
+        : 'jpg'
+
+      const filePath = `${authenticatedUser.id}/${isBanner ? 'banner' : 'channel'}-${Date.now()}.${safeExtension}`
 
       const { error: uploadError } = await supabase.storage
         .from('avatars')
@@ -532,9 +673,7 @@ export default function Channel() {
         })
 
       if (uploadError) {
-        throw new Error(
-          `${isBanner ? 'BANNER' : 'AVATAR'} STORAGE UPLOAD FAILED: ${uploadError.message}`,
-        )
+        throw new Error(uploadError.message)
       }
 
       const { data: publicUrlData } = supabase.storage
@@ -547,43 +686,55 @@ export default function Channel() {
         throw new Error('Could not generate your image URL.')
       }
 
-      const profileUpdate = isBanner
+      const updatePayload = isBanner
         ? { bannerUrl: imageUrl }
         : { avatarUrl: imageUrl }
 
-      const result = await profileService.updateProfile(
+      const profileResult = await profileService.updateProfile(
         authenticatedUser.id,
-        profileUpdate,
+        updatePayload,
       )
 
-      if (result?.error) {
-        throw new Error(`PROFILE UPDATE FAILED: ${result.error.message}`)
+      if (profileResult?.error) {
+        throw profileResult.error
       }
 
-      const field = isBanner ? 'bannerUrl' : 'avatarUrl'
+      setChannel((current) => {
+        if (!current) return current
 
-      setChannel((current) => ({
-        ...current,
-        profile: {
-          ...current.profile,
-          [field]: imageUrl,
-        },
-      }))
+        return {
+          ...current,
+          profile: {
+            ...current.profile,
+            ...(isBanner
+              ? { bannerUrl: imageUrl, banner_url: imageUrl }
+              : { avatarUrl: imageUrl, avatar_url: imageUrl }),
+          },
+        }
+      })
+
+      if (isBanner) {
+        setBannerFailed(false)
+      }
 
       setSuccess(
         isBanner
           ? 'Your channel banner has been updated.'
-          : 'Your channel picture has been updated.',
+          : 'Your channel profile picture has been updated.',
       )
     } catch (err) {
       setError(getErrorMessage(err))
     } finally {
       if (isBanner) {
         setUploadingBanner(false)
-        if (bannerInputRef.current) bannerInputRef.current.value = ''
+        if (bannerInputRef.current) {
+          bannerInputRef.current.value = ''
+        }
       } else {
         setUploadingAvatar(false)
-        if (fileInputRef.current) fileInputRef.current.value = ''
+        if (fileInputRef.current) {
+          fileInputRef.current.value = ''
+        }
       }
     }
   }
@@ -620,8 +771,9 @@ export default function Channel() {
           user.id,
         )
 
-        if (!result?.success) {
-          throw result?.error || new Error('Unable to unsubscribe.')
+        if (result?.error) throw result.error
+        if (result?.success === false) {
+          throw new Error('Unable to unsubscribe.')
         }
 
         setChannel((current) => ({
@@ -638,89 +790,78 @@ export default function Channel() {
           user.id,
         )
 
-        if (!result?.success) {
-          throw result?.error || new Error('Unable to subscribe.')
+        if (result?.error) throw result.error
+        if (result?.success === false) {
+          throw new Error('Unable to subscribe.')
         }
 
-        if (!result.alreadySubscribed) {
+        if (!result?.alreadySubscribed) {
           setChannel((current) => ({
             ...current,
             isSubscribed: true,
             subscriberCount: Number(current.subscriberCount || 0) + 1,
           }))
         } else {
-          await loadChannel()
+          await loadChannel({ silent: true })
         }
       }
     } catch (err) {
       setError(getErrorMessage(err))
     } finally {
-      setSubscriptionLoading(false)
+      if (mountedRef.current) setSubscriptionLoading(false)
     }
   }
 
   if (loading) {
-    return (
-      <div className="flex min-h-[75vh] items-center justify-center bg-[#100a05]">
-        <div className="flex flex-col items-center gap-5">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-orange-500/20 bg-orange-500/10">
-            <LoaderCircle size={32} className="animate-spin text-orange-400" />
-          </div>
-          <p className="text-sm font-medium text-orange-100/60">
-            Loading channel...
-          </p>
-        </div>
-      </div>
-    )
+    return <PageSkeleton />
   }
 
   if (error && !channel) {
+    const notFound = /could not be found/i.test(error)
+
+    if (notFound) {
+      return (
+        <StateScreen
+          icon={UserRound}
+          title="Channel not found"
+          message="This channel may not exist or may no longer be available."
+        >
+          <Link to="/explore" className="cn-btn cn-btn-primary">
+            Explore Anime
+          </Link>
+        </StateScreen>
+      )
+    }
+
     return (
-      <div className="flex min-h-[75vh] flex-col items-center justify-center bg-[#100a05] px-5 text-center">
-        <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-3xl border border-orange-500/20 bg-orange-500/10 text-orange-400">
-          <UserRound size={38} />
-        </div>
-
-        <h2 className="text-2xl font-black text-white">
-          Unable to load channel
-        </h2>
-
-        <p className="mt-3 max-w-md text-sm leading-6 text-orange-100/60">
-          {error}
-        </p>
-
+      <StateScreen
+        icon={UserRound}
+        title="Unable to load channel"
+        message={error}
+      >
         <button
           type="button"
-          onClick={loadChannel}
-          className="mt-7 flex items-center gap-2 rounded-xl bg-orange-500 px-6 py-3 text-sm font-bold text-white transition hover:bg-orange-400"
+          onClick={() => loadChannel()}
+          className="cn-btn cn-btn-primary"
         >
-          <RefreshCw size={16} />
-          Try Again
+          <RefreshCw size={16} aria-hidden="true" />
+          Try again
         </button>
-      </div>
+      </StateScreen>
     )
   }
 
   if (!channel?.profile) {
     return (
-      <div className="flex min-h-[75vh] flex-col items-center justify-center bg-[#100a05] px-5 text-center">
-        <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-3xl border border-orange-500/20 bg-orange-500/10 text-orange-400">
-          <UserRound size={38} />
-        </div>
-
-        <h2 className="text-2xl font-black text-white">Channel not found</h2>
-
-        <p className="mt-3 text-sm text-orange-100/60">
-          This channel may not exist or may no longer be available.
-        </p>
-
-        <Link
-          to="/explore"
-          className="mt-7 rounded-xl bg-orange-500 px-6 py-3 text-sm font-bold text-white transition hover:bg-orange-400"
-        >
+      <StateScreen
+        icon={UserRound}
+        title="Channel not found"
+        message="This channel may not exist or may no longer be available."
+      >
+        <Link to="/explore" className="cn-btn cn-btn-primary">
           Explore Anime
         </Link>
-      </div>
+      </StateScreen>
     )
   }
 
@@ -729,7 +870,13 @@ export default function Channel() {
   const isOwner = channel.isOwner || user?.id === profile.id
 
   const displayName =
-    profile.displayName || profile.username || 'Anime Vault User'
+    profile.displayName ||
+    profile.display_name ||
+    profile.username ||
+    'Anime Vault User'
+
+  const avatarUrl = getProfileImage(profile, 'avatar')
+  const bannerUrl = getProfileImage(profile, 'banner')
 
   const totalViews = Number(channel.totalViews || 0)
   const totalLikes = Number(channel.totalLikes || 0)
@@ -742,37 +889,32 @@ export default function Channel() {
     { id: 'about', label: 'About', icon: Info },
   ]
 
-  return (
-    <main className="relative min-h-screen overflow-hidden bg-[#100a05] pb-16 text-white">
-      <div className="pointer-events-none absolute left-1/2 top-0 h-[500px] w-[900px] -translate-x-1/2 rounded-full bg-orange-600/[0.12] blur-[140px]" />
+  const aboutRows = [
+    [CalendarDays, 'Joined Anime Vault', formatDate(profile.createdAt || profile.created_at)],
+    [Users, 'Subscribers', formatCount(totalSubscribers)],
+    [Video, 'Published Shorts', formatCount(channel.shortsCount ?? shorts.length)],
+    [Eye, 'Total Views', formatCount(totalViews)],
+    [Heart, 'Total Likes', formatCount(totalLikes)],
+    [MessageCircle, 'Total Comments', formatCount(totalComments)],
+  ]
 
-      <div className="relative mx-auto w-full max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-        <section className="overflow-hidden rounded-[28px] border border-orange-500/15 bg-[#1b120b] shadow-2xl shadow-orange-950/20">
-          <div className="group/banner relative h-44 overflow-hidden sm:h-60 lg:h-72">
-            {profile.bannerUrl ? (
+  return (
+    <main className="cn-page">
+      <div className="cn-container">
+        {/* Hero */}
+        <section className="cn-hero" aria-label={`${displayName} channel`}>
+          <div className="cn-banner">
+            {bannerUrl && !bannerFailed ? (
               <img
-                src={profile.bannerUrl}
+                src={bannerUrl}
                 alt={`${displayName} channel banner`}
-                className="absolute inset-0 h-full w-full object-cover"
+                onError={() => setBannerFailed(true)}
               />
             ) : (
-              <>
-                <div className="absolute inset-0 bg-gradient-to-br from-[#7c2d12] via-[#c2410c] to-[#431407]" />
-
-                <div className="absolute -left-20 -top-32 h-80 w-80 rounded-full bg-orange-300/30 blur-[90px]" />
-                <div className="absolute -right-20 bottom-[-130px] h-96 w-96 rounded-full bg-amber-300/25 blur-[100px]" />
-
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,255,255,0.15),transparent_30%),linear-gradient(120deg,transparent_30%,rgba(0,0,0,0.35))]" />
-
-                <div className="absolute inset-0 opacity-[0.13]">
-                  <div className="absolute -right-10 top-[-80px] h-80 w-80 rotate-45 border border-white/40" />
-                  <div className="absolute right-24 top-[-100px] h-80 w-80 rotate-45 border border-white/30" />
-                  <div className="absolute bottom-[-150px] left-1/3 h-80 w-80 rotate-45 border border-white/30" />
-                </div>
-              </>
+              <div className="cn-banner-fallback" aria-hidden="true" />
             )}
 
-            <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/30" />
+            <div className="cn-banner-scrim" aria-hidden="true" />
 
             {isOwner && (
               <>
@@ -780,259 +922,221 @@ export default function Channel() {
                   type="button"
                   onClick={() => bannerInputRef.current?.click()}
                   disabled={uploadingBanner}
-                  className="absolute right-4 top-4 z-10 flex items-center gap-2 rounded-xl border border-white/20 bg-black/50 px-4 py-2.5 text-xs font-bold text-white shadow-lg backdrop-blur-xl transition hover:border-orange-300/60 hover:bg-orange-500/90 disabled:cursor-not-allowed disabled:opacity-60 sm:right-6 sm:top-6"
+                  className="cn-banner-edit"
                 >
                   {uploadingBanner ? (
-                    <LoaderCircle size={15} className="animate-spin" />
+                    <LoaderCircle size={15} className="cn-spin" aria-hidden="true" />
                   ) : (
-                    <Camera size={15} />
+                    <Camera size={15} aria-hidden="true" />
                   )}
-
                   {uploadingBanner ? 'Uploading...' : 'Change banner'}
                 </button>
 
                 <input
                   ref={bannerInputRef}
                   type="file"
-                  accept="image/*"
-                  className="hidden"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  className="cn-hidden"
+                  tabIndex={-1}
+                  aria-hidden="true"
                   onChange={handleBannerUpload}
                 />
               </>
             )}
 
-            <div className="absolute bottom-5 left-5 flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-3.5 py-2 text-[10px] font-black tracking-[0.2em] text-white/90 backdrop-blur-xl sm:bottom-7 sm:left-8">
-              <Sparkles size={13} className="text-orange-200" />
+            <span className="cn-banner-pill cn-banner-pill-left">
+              <Sparkles size={13} aria-hidden="true" />
               ANIME VAULT
-            </div>
+            </span>
 
-            <div className="absolute bottom-5 right-5 hidden items-center gap-2 rounded-full border border-white/15 bg-black/40 px-4 py-2 text-xs font-semibold text-white/80 backdrop-blur-xl sm:flex">
-              <Video size={14} />
+            <span className="cn-banner-pill cn-banner-pill-right">
+              <Video size={14} aria-hidden="true" />
               Creator Channel
-            </div>
+            </span>
           </div>
 
-          <div className="px-5 pb-6 pt-6 sm:px-8 sm:pb-8 sm:pt-7 lg:px-10">
-            <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:gap-5">
-                <ChannelAvatar
-                  src={profile.avatarUrl}
-                  name={displayName}
-                  isOwner={isOwner}
-                  uploading={uploadingAvatar}
-                  onUploadClick={() => fileInputRef.current?.click()}
-                  fileInputRef={fileInputRef}
-                  onFileChange={handleAvatarUpload}
-                />
+          <div className="cn-hero-body">
+            <div className="cn-hero-main">
+              <ChannelAvatar
+                src={avatarUrl}
+                name={displayName}
+                isOwner={isOwner}
+                uploading={uploadingAvatar}
+                onUploadClick={() => fileInputRef.current?.click()}
+                fileInputRef={fileInputRef}
+                onFileChange={handleAvatarUpload}
+              />
 
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="max-w-full break-words text-2xl font-black tracking-tight text-white sm:text-3xl lg:text-4xl">
-                      {displayName}
-                    </h1>
-
-                    {isOwner && (
-                      <span className="rounded-full border border-orange-400/20 bg-orange-500/10 px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-orange-300">
-                        Your Channel
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="mt-1.5 text-sm font-semibold text-orange-300">
-                    @{profile.username || 'user'}
-                  </p>
-
-                  <p className="mt-3 max-w-2xl text-sm leading-6 text-orange-100/60">
-                    {profile.bio || 'Welcome to my Anime Vault channel.'}
-                  </p>
+              <div className="cn-identity">
+                <div className="cn-name-row">
+                  <h1>{displayName}</h1>
+                  {isOwner && <span className="cn-badge">Your channel</span>}
                 </div>
+
+                <p className="cn-handle">@{profile.username || 'user'}</p>
+
+                <p className="cn-bio">
+                  {profile.bio || 'Welcome to my Anime Vault channel.'}
+                </p>
               </div>
+            </div>
 
-              <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
-                {isOwner ? (
-                  <>
-                    <Link
-                      to="/profile"
-                      className="flex items-center justify-center gap-2 rounded-xl border border-orange-500/20 bg-orange-500/[0.06] px-4 py-3 text-sm font-bold text-orange-100 transition hover:border-orange-400/50 hover:bg-orange-500/15"
-                    >
-                      <Pencil size={16} />
-                      Edit Profile
-                    </Link>
+            <div className="cn-actions">
+              {isOwner ? (
+                <>
+                  <Link to="/profile" className="cn-btn cn-btn-secondary">
+                    <Pencil size={16} aria-hidden="true" />
+                    Edit profile
+                  </Link>
 
-                    <Link
-                      to="/upload"
-                      className="flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-orange-950/30 transition hover:-translate-y-0.5 hover:bg-orange-400"
-                    >
-                      <Plus size={17} />
-                      Create Short
-                    </Link>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleSubscription}
-                    disabled={subscriptionLoading}
-                    className={`flex items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                      channel.isSubscribed
-                        ? 'border border-orange-500/20 bg-orange-500/[0.08] text-orange-100 hover:bg-orange-500/15'
-                        : 'bg-orange-500 text-white shadow-lg shadow-orange-950/30 hover:-translate-y-0.5 hover:bg-orange-400'
-                    }`}
-                  >
-                    {subscriptionLoading ? (
-                      <LoaderCircle size={17} className="animate-spin" />
-                    ) : channel.isSubscribed ? (
-                      <BellRing size={17} />
-                    ) : (
-                      <Bell size={17} />
-                    )}
-
-                    {channel.isSubscribed ? 'Subscribed' : 'Subscribe'}
-                  </button>
-                )}
-              </div>
+                  <Link to="/upload" className="cn-btn cn-btn-primary">
+                    <Plus size={17} aria-hidden="true" />
+                    Create Short
+                  </Link>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSubscription}
+                  disabled={subscriptionLoading}
+                  aria-pressed={Boolean(channel.isSubscribed)}
+                  className={`cn-btn ${
+                    channel.isSubscribed ? 'cn-btn-secondary' : 'cn-btn-primary'
+                  }`}
+                >
+                  {subscriptionLoading ? (
+                    <LoaderCircle size={17} className="cn-spin" aria-hidden="true" />
+                  ) : channel.isSubscribed ? (
+                    <BellRing size={17} aria-hidden="true" />
+                  ) : (
+                    <Bell size={17} aria-hidden="true" />
+                  )}
+                  {channel.isSubscribed ? 'Subscribed' : 'Subscribe'}
+                </button>
+              )}
             </div>
           </div>
         </section>
 
         {error && (
-          <div className="mt-5 flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/[0.08] px-4 py-3 text-sm text-red-300">
-            <Info size={17} />
-            {error}
+          <div className="cn-message is-error" role="alert">
+            <Info size={17} aria-hidden="true" />
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setError('')}
+              aria-label="Dismiss message"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
           </div>
         )}
 
         {success && (
-          <div className="mt-5 rounded-xl border border-orange-500/20 bg-orange-500/[0.08] px-4 py-3 text-sm text-orange-300">
-            {success}
+          <div className="cn-message is-success" role="status">
+            <Sparkles size={17} aria-hidden="true" />
+            <span>{success}</span>
+            <button
+              type="button"
+              onClick={() => setSuccess('')}
+              aria-label="Dismiss message"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
           </div>
         )}
 
-        <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-          <ChannelStat
-            icon={MessageCircle}
-            label="Total Comments"
-            value={totalComments}
-          />
-
-          <ChannelStat
-            icon={Heart}
-            label="Total Likes"
-            value={totalLikes}
-          />
-
-          <ChannelStat
-            icon={Eye}
-            label="Total Views"
-            value={totalViews}
-          />
-
-          <ChannelStat
-            icon={Users}
-            label="Subscribers"
-            value={totalSubscribers}
-          />
+        {/* Stats */}
+        <section className="cn-stats" aria-label="Channel statistics">
+          <ChannelStat icon={Users} label="Subscribers" value={totalSubscribers} />
+          <ChannelStat icon={Eye} label="Total views" value={totalViews} />
+          <ChannelStat icon={Heart} label="Total likes" value={totalLikes} />
+          <ChannelStat icon={MessageCircle} label="Total comments" value={totalComments} />
         </section>
 
-        <div className="mt-8 border-b border-orange-500/15">
-          <div className="flex gap-7 overflow-x-auto">
-            {tabs.map((tab) => {
-              const Icon = tab.icon
-              const active = activeTab === tab.id
+        {/* Tabs */}
+        <div className="cn-tabs" role="tablist" aria-label="Channel sections">
+          {tabs.map((tab) => {
+            const Icon = tab.icon
 
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex shrink-0 items-center gap-2.5 py-4 text-sm font-bold transition ${
-                    active
-                      ? 'text-orange-300'
-                      : 'text-orange-100/45 hover:text-orange-100'
-                  }`}
-                >
-                  <Icon size={17} />
-                  {tab.label}
-
-                  {active && (
-                    <span className="absolute bottom-0 left-0 h-[3px] w-full rounded-full bg-orange-500 shadow-[0_0_12px_rgba(249,115,22,0.5)]" />
-                  )}
-                </button>
-              )
-            })}
-          </div>
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`cn-tab-${tab.id}`}
+                aria-selected={activeTab === tab.id}
+                aria-controls={`cn-panel-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                <Icon size={17} aria-hidden="true" />
+                {tab.label}
+              </button>
+            )
+          })}
         </div>
 
         {activeTab === 'home' && (
-          <div className="mt-8 space-y-10">
-            <section>
-              <div className="mb-6 flex items-end justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="h-6 w-1 rounded-full bg-orange-500" />
-                    <h2 className="text-xl font-black tracking-tight text-white sm:text-2xl">
-                      Channel Shorts
-                    </h2>
-                  </div>
-
-                  <p className="mt-2 text-xs text-orange-100/45 sm:text-sm">
-                    Discover the latest Shorts from this creator
-                  </p>
-                </div>
-
-                {shorts.length > 0 && (
+          <section
+            id="cn-panel-home"
+            role="tabpanel"
+            aria-labelledby="cn-tab-home"
+            className="cn-panel"
+          >
+            <SectionHeading
+              title="Channel Shorts"
+              subtitle="Discover the latest Shorts from this creator"
+              action={
+                shorts.length > 0 && (
                   <button
                     type="button"
+                    className="cn-link-button"
                     onClick={() => setActiveTab('shorts')}
-                    className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-orange-400 transition hover:text-orange-300"
                   >
                     View all
-                    <ArrowRight size={14} />
+                    <ArrowRight size={14} aria-hidden="true" />
                   </button>
-                )}
-              </div>
+                )
+              }
+            />
 
-              {shorts.length > 0 ? (
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
-                  {shorts.slice(0, 5).map((short) => (
-                    <ShortCard key={short.id} short={short} />
-                  ))}
-                </div>
-              ) : (
-                <EmptyState
-                  isOwner={isOwner}
-                  title="No published Shorts yet"
-                  description={
-                    isOwner
-                      ? 'Your published Shorts will appear here when you share them with the Anime Vault community.'
-                      : 'This creator has not published any Shorts yet. Check back later for new videos.'
-                  }
-                />
-              )}
-            </section>
-          </div>
+            {shorts.length > 0 ? (
+              <div className="cn-grid">
+                {shorts.slice(0, HOME_SHORTS_COUNT).map((short) => (
+                  <ChannelShortCard key={short.id} short={short} />
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                isOwner={isOwner}
+                title="No published Shorts yet"
+                description={
+                  isOwner
+                    ? 'Your published Shorts will appear here when you share them with the Anime Vault community.'
+                    : 'This creator has not published any Shorts yet. Check back later for new videos.'
+                }
+              />
+            )}
+          </section>
         )}
 
         {activeTab === 'shorts' && (
-          <section className="mt-8">
-            <div className="mb-6 flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-orange-500/20 bg-orange-500/10 text-orange-400">
-                <Play size={20} fill="currentColor" />
-              </div>
-
-              <div>
-                <h2 className="text-xl font-black text-white sm:text-2xl">
-                  Published Shorts
-                </h2>
-                <p className="mt-1 text-xs text-orange-100/45">
-                  All public Shorts from this channel
-                </p>
-              </div>
-            </div>
+          <section
+            id="cn-panel-shorts"
+            role="tabpanel"
+            aria-labelledby="cn-tab-shorts"
+            className="cn-panel"
+          >
+            <SectionHeading
+              icon={Play}
+              title="Published Shorts"
+              subtitle="All public Shorts from this channel"
+            />
 
             {shorts.length > 0 ? (
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
+              <div className="cn-grid">
                 {shorts.map((short) => (
-                  <ShortCard key={short.id} short={short} />
+                  <ChannelShortCard key={short.id} short={short} />
                 ))}
               </div>
             ) : (
@@ -1046,24 +1150,20 @@ export default function Channel() {
         )}
 
         {activeTab === 'about' && (
-          <section className="mt-8 grid gap-5 lg:grid-cols-[1.5fr_1fr]">
-            <div className="rounded-3xl border border-orange-500/10 bg-[#1b120b] p-5 sm:p-7">
-              <div className="mb-6 flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-orange-500/20 bg-orange-500/10 text-orange-400">
-                  <Info size={21} />
-                </div>
+          <section
+            id="cn-panel-about"
+            role="tabpanel"
+            aria-labelledby="cn-tab-about"
+            className="cn-panel cn-about"
+          >
+            <div className="cn-card">
+              <SectionHeading
+                icon={Info}
+                title="About this channel"
+                subtitle="Get to know this creator"
+              />
 
-                <div>
-                  <h2 className="text-lg font-black text-white">
-                    About this channel
-                  </h2>
-                  <p className="mt-0.5 text-xs text-orange-100/45">
-                    Get to know this creator
-                  </p>
-                </div>
-              </div>
-
-              <p className="whitespace-pre-wrap text-sm leading-7 text-orange-100/65">
+              <p className="cn-about-text">
                 {profile.bio || 'This channel has not added a description yet.'}
               </p>
 
@@ -1076,118 +1176,855 @@ export default function Channel() {
                   }
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-6 flex w-fit items-center gap-2 rounded-xl border border-orange-500/20 bg-orange-500/[0.06] px-4 py-3 text-sm font-semibold text-orange-300 transition hover:border-orange-400/40 hover:bg-orange-500/10"
+                  className="cn-btn cn-btn-secondary cn-website"
                 >
-                  <Globe size={16} />
+                  <Globe size={16} aria-hidden="true" />
                   Visit website
-                  <ExternalLink size={13} />
+                  <ExternalLink size={13} aria-hidden="true" />
                 </a>
               )}
             </div>
 
-            <div className="rounded-3xl border border-orange-500/10 bg-[#1b120b] p-5 sm:p-7">
-              <div className="mb-6 flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-orange-500/20 bg-orange-500/10 text-orange-400">
-                  <Sparkles size={21} />
-                </div>
+            <div className="cn-card">
+              <SectionHeading
+                icon={Sparkles}
+                title="Channel information"
+                subtitle="Creator details"
+              />
 
-                <div>
-                  <h2 className="text-lg font-black text-white">
-                    Channel Information
-                  </h2>
-                  <p className="mt-0.5 text-xs text-orange-100/45">
-                    Creator details
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-5">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-400">
-                    <CalendarDays size={18} />
+              <dl className="cn-info">
+                {aboutRows.map(([Icon, label, value]) => (
+                  <div key={label} className="cn-info-row">
+                    <span className="cn-info-icon">
+                      <Icon size={18} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </div>
                   </div>
-
-                  <div>
-                    <p className="text-xs text-orange-100/45">
-                      Joined Anime Vault
-                    </p>
-                    <p className="mt-1 text-sm font-semibold text-orange-50">
-                      {formatDate(profile.createdAt)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-400">
-                    <Users size={18} />
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-orange-100/45">Subscribers</p>
-                    <p className="mt-1 text-sm font-semibold text-orange-50">
-                      {formatCount(totalSubscribers)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-400">
-                    <Video size={18} />
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-orange-100/45">
-                      Published Shorts
-                    </p>
-                    <p className="mt-1 text-sm font-semibold text-orange-50">
-                      {formatCount(channel.shortsCount ?? shorts.length)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-400">
-                    <Eye size={18} />
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-orange-100/45">Total Views</p>
-                    <p className="mt-1 text-sm font-semibold text-orange-50">
-                      {formatCount(totalViews)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-400">
-                    <Heart size={18} />
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-orange-100/45">Total Likes</p>
-                    <p className="mt-1 text-sm font-semibold text-orange-50">
-                      {formatCount(totalLikes)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-400">
-                    <MessageCircle size={18} />
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-orange-100/45">Total Comments</p>
-                    <p className="mt-1 text-sm font-semibold text-orange-50">
-                      {formatCount(totalComments)}
-                    </p>
-                  </div>
-                </div>
-              </div>
+                ))}
+              </dl>
             </div>
           </section>
         )}
       </div>
+
+      <style>{styles}</style>
     </main>
   )
 }
+
+/* ------------------------------------------------------------------ */
+/* Styles (Anime Vault theme variables)                                */
+/* ------------------------------------------------------------------ */
+
+const styles = `
+.cn-page {
+  --cn-primary: var(--theme-primary, #ff6a00);
+  --cn-secondary: var(--theme-secondary, #ff8c42);
+  --cn-accent: var(--theme-accent, #ffb36b);
+  --cn-bg: var(--theme-background, #09090b);
+  --cn-surface: var(--theme-surface, #151515);
+  --cn-elevated: var(--theme-surface-elevated, #1d1d1f);
+  --cn-text: var(--theme-text, #fff);
+  --cn-muted: var(--theme-text-muted, #a1a1aa);
+  --cn-border: var(--theme-border, rgba(255,255,255,.1));
+  --cn-glow: var(--theme-glow, rgba(255,106,0,.25));
+  --cn-on-primary: var(--theme-text-on-primary, #18181b);
+
+  position: relative;
+  min-height: 100vh;
+  padding: 20px 16px 80px;
+  overflow-x: clip;
+  background: var(--cn-bg);
+  color: var(--cn-text);
+}
+
+.cn-page::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: min(900px, 100%);
+  height: 420px;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--cn-primary) 16%, transparent), transparent 70%);
+  pointer-events: none;
+}
+
+.cn-page,
+.cn-page *,
+.cn-page *::before,
+.cn-page *::after { box-sizing: border-box; }
+
+.cn-container { position: relative; width: 100%; max-width: 1280px; margin: 0 auto; }
+
+.cn-hidden { display: none; }
+
+.cn-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0,0,0,0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cn-page a:focus-visible,
+.cn-page button:focus-visible {
+  outline: 2px solid var(--cn-accent);
+  outline-offset: 3px;
+}
+
+.cn-spin { animation: cn-spin 1s linear infinite; }
+@keyframes cn-spin { to { transform: rotate(360deg); } }
+
+/* Buttons */
+.cn-btn {
+  min-height: 46px;
+  padding: 0 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform .18s ease, background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+
+.cn-btn:disabled { cursor: not-allowed; opacity: .6; }
+
+.cn-btn-primary {
+  border: 1px solid transparent;
+  background: var(--cn-primary);
+  color: var(--cn-on-primary);
+}
+
+.cn-btn-primary:hover:not(:disabled) {
+  background: var(--cn-secondary);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 28px -10px var(--cn-glow);
+}
+
+.cn-btn-secondary {
+  border: 1px solid var(--cn-border);
+  background: var(--cn-elevated);
+  color: var(--cn-text);
+}
+
+.cn-btn-secondary:hover:not(:disabled) { border-color: var(--cn-primary); }
+
+/* Hero */
+.cn-hero {
+  overflow: hidden;
+  border: 1px solid var(--cn-border);
+  border-radius: 28px;
+  background: var(--cn-surface);
+  box-shadow: 0 24px 80px -40px rgba(0,0,0,.8);
+}
+
+.cn-banner {
+  position: relative;
+  height: 168px;
+  overflow: hidden;
+  background: var(--cn-elevated);
+}
+
+.cn-banner > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cn-banner-fallback {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 18% 20%, color-mix(in srgb, var(--cn-accent) 40%, transparent), transparent 42%),
+    radial-gradient(circle at 85% 90%, color-mix(in srgb, var(--cn-secondary) 35%, transparent), transparent 45%),
+    linear-gradient(130deg, color-mix(in srgb, var(--cn-primary) 55%, #000), color-mix(in srgb, var(--cn-primary) 18%, #000));
+}
+
+.cn-banner-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgba(0,0,0,.12), transparent 40%, rgba(0,0,0,.5));
+}
+
+.cn-banner-pill {
+  position: absolute;
+  bottom: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255,255,255,.16);
+  border-radius: 999px;
+  background: rgba(0,0,0,.42);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(255,255,255,.9);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .18em;
+}
+
+.cn-banner-pill-left { left: 16px; }
+.cn-banner-pill-right { right: 16px; display: none; letter-spacing: .02em; font-size: 12px; font-weight: 600; }
+
+.cn-banner-edit {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+  min-height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(255,255,255,.2);
+  border-radius: 14px;
+  background: rgba(0,0,0,.5);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background-color .18s ease, border-color .18s ease;
+}
+
+.cn-banner-edit:hover:not(:disabled) {
+  background: var(--cn-primary);
+  border-color: transparent;
+  color: var(--cn-on-primary);
+}
+
+.cn-banner-edit:disabled { cursor: not-allowed; opacity: .6; }
+
+.cn-hero-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 0 20px 24px;
+}
+
+.cn-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.cn-avatar-wrap {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  flex: 0 0 auto;
+  margin-top: -56px;
+}
+
+.cn-avatar {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 5px solid var(--cn-surface);
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--cn-secondary), var(--cn-primary));
+  color: var(--cn-on-primary);
+  font-size: 40px;
+  font-weight: 900;
+  box-shadow: 0 0 40px -8px var(--cn-glow);
+}
+
+.cn-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+.cn-avatar-edit {
+  position: absolute;
+  right: -2px;
+  bottom: 2px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--cn-surface);
+  border-radius: 999px;
+  background: var(--cn-primary);
+  color: var(--cn-on-primary);
+  cursor: pointer;
+  transition: transform .18s ease, background-color .18s ease;
+}
+
+.cn-avatar-edit:hover:not(:disabled) { transform: scale(1.06); background: var(--cn-secondary); }
+.cn-avatar-edit:disabled { opacity: .6; cursor: not-allowed; }
+
+.cn-identity { min-width: 0; }
+
+.cn-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.cn-name-row h1 {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: clamp(26px, 5vw, 38px);
+  line-height: 1.1;
+  font-weight: 900;
+  letter-spacing: -.02em;
+}
+
+.cn-badge {
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--cn-primary) 40%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cn-primary) 14%, transparent);
+  color: var(--cn-accent);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.cn-handle {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--theme-text-brand-muted, var(--cn-secondary));
+}
+
+.cn-bio {
+  max-width: 640px;
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--cn-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cn-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.cn-actions .cn-btn { flex: 1 1 auto; }
+
+/* Messages */
+.cn-message {
+  margin-top: 16px;
+  padding: 12px 8px 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--cn-border);
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cn-message span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+.cn-message.is-error {
+  border-color: color-mix(in srgb, #ff5c5c 35%, transparent);
+  background: color-mix(in srgb, #ff5c5c 9%, var(--cn-surface));
+}
+
+.cn-message.is-success {
+  border-color: color-mix(in srgb, var(--cn-primary) 40%, transparent);
+  background: color-mix(in srgb, var(--cn-primary) 10%, var(--cn-surface));
+}
+
+.cn-message > svg { flex: 0 0 auto; color: var(--cn-accent); }
+.cn-message.is-error > svg { color: #ff8585; }
+
+.cn-message button {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--cn-muted);
+  cursor: pointer;
+}
+
+.cn-message button:hover { color: var(--cn-text); }
+
+/* Stats */
+.cn-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.cn-stat {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--cn-border);
+  border-radius: 18px;
+  background: var(--cn-surface);
+  transition: border-color .2s ease;
+}
+
+.cn-stat:hover { border-color: color-mix(in srgb, var(--cn-primary) 45%, transparent); }
+
+.cn-stat-icon {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--cn-primary) 13%, var(--cn-elevated));
+  color: var(--cn-accent);
+}
+
+.cn-stat-value {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.cn-stat-label { margin: 2px 0 0; font-size: 12px; color: var(--cn-muted); font-weight: 600; }
+
+/* Tabs */
+.cn-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 32px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--cn-border);
+}
+
+.cn-tabs::-webkit-scrollbar { display: none; }
+
+.cn-tabs button {
+  flex: 0 0 auto;
+  min-height: 48px;
+  padding: 0 18px;
+  margin-bottom: -1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--cn-muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color .18s ease, border-color .18s ease;
+}
+
+.cn-tabs button:hover { color: var(--cn-text); }
+
+.cn-tabs button[aria-selected="true"] {
+  color: var(--cn-accent);
+  border-bottom-color: var(--cn-primary);
+}
+
+/* Sections */
+.cn-panel { margin-top: 28px; }
+
+.cn-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.cn-section-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+
+.cn-section-bar {
+  width: 4px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--cn-primary);
+}
+
+.cn-section-icon {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--cn-primary) 30%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--cn-primary) 12%, var(--cn-elevated));
+  color: var(--cn-accent);
+}
+
+.cn-section-title h2 { margin: 0; font-size: 22px; font-weight: 900; letter-spacing: -.015em; }
+.cn-section-title p { margin: 4px 0 0; font-size: 13px; color: var(--cn-muted); }
+
+.cn-link-button {
+  min-height: 44px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--cn-accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.cn-link-button:hover { color: var(--cn-text); }
+
+/* Shorts grid */
+.cn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.cn-short {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--cn-border);
+  border-radius: 20px;
+  background: var(--cn-surface);
+  transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease;
+}
+
+.cn-short:hover,
+.cn-short:focus-within {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--cn-primary) 55%, transparent);
+  box-shadow: 0 22px 50px -24px var(--cn-glow);
+}
+
+.cn-short-media {
+  position: relative;
+  display: block;
+  aspect-ratio: 9 / 16;
+  max-height: 400px;
+  width: 100%;
+  overflow: hidden;
+  background: var(--cn-elevated);
+}
+
+.cn-short-media img,
+.cn-short-media video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform .6s ease;
+}
+
+.cn-short:hover .cn-short-media img,
+.cn-short:hover .cn-short-media video { transform: scale(1.05); }
+
+.cn-short-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--cn-primary) 20%, transparent), transparent 65%), var(--cn-elevated);
+  color: var(--cn-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cn-short-fallback span { color: var(--cn-muted); }
+
+.cn-short-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0,0,0,.78), transparent 55%, rgba(0,0,0,.25));
+  pointer-events: none;
+}
+
+.cn-short-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--cn-primary);
+  color: var(--cn-on-primary);
+  opacity: 0;
+  transform: scale(.85);
+  transition: opacity .2s ease, transform .2s ease;
+  pointer-events: none;
+}
+
+.cn-short:hover .cn-short-play,
+.cn-short-media:focus-visible .cn-short-play { opacity: 1; transform: scale(1); }
+
+.cn-short-tag,
+.cn-short-duration {
+  position: absolute;
+  padding: 5px 9px;
+  border: 1px solid rgba(255,255,255,.14);
+  background: rgba(0,0,0,.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.cn-short-tag {
+  top: 10px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.cn-short-duration {
+  right: 10px;
+  bottom: 10px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cn-short-body { padding: 14px; }
+
+.cn-short-body h3 {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 800;
+}
+
+.cn-short-caption {
+  margin: 8px 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--cn-muted);
+}
+
+.cn-short-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cn-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cn-muted);
+}
+
+.cn-short-stats > span { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+.cn-short-stats svg { color: var(--cn-accent); }
+
+.cn-short-date { margin: 10px 0 0; font-size: 11px; color: var(--cn-muted); opacity: .75; }
+
+.cn-short-link {
+  margin-top: 10px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cn-accent);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.cn-short-link:hover { color: var(--cn-text); }
+
+/* Empty + states */
+.cn-empty,
+.cn-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.cn-empty {
+  min-height: 300px;
+  padding: 40px 20px;
+  border: 1px dashed color-mix(in srgb, var(--cn-primary) 35%, transparent);
+  border-radius: 24px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--cn-primary) 7%, transparent), transparent);
+}
+
+.cn-empty h3 { margin: 0; font-size: 18px; font-weight: 900; }
+.cn-empty p { max-width: 380px; margin: 0 0 12px; font-size: 14px; line-height: 1.7; color: var(--cn-muted); }
+
+.cn-empty-icon,
+.cn-state-icon {
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--cn-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--cn-primary) 12%, var(--cn-surface));
+  color: var(--cn-accent);
+  box-shadow: 0 0 48px -12px var(--cn-glow);
+}
+
+.cn-empty-icon { width: 64px; height: 64px; border-radius: 20px; margin-bottom: 6px; }
+.cn-state-icon { width: 80px; height: 80px; border-radius: 26px; margin-bottom: 8px; }
+
+.cn-state {
+  position: relative;
+  min-height: 70vh;
+  padding: 32px 20px;
+}
+
+.cn-state h2 { margin: 0; font-size: 24px; font-weight: 900; }
+.cn-state p { max-width: 420px; margin: 0 0 14px; font-size: 14px; line-height: 1.7; color: var(--cn-muted); }
+
+/* About */
+.cn-about { display: grid; gap: 18px; }
+
+.cn-card {
+  padding: 22px;
+  border: 1px solid var(--cn-border);
+  border-radius: 24px;
+  background: var(--cn-surface);
+}
+
+.cn-about-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--cn-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cn-website { margin-top: 22px; width: fit-content; max-width: 100%; }
+
+.cn-info { margin: 0; display: grid; gap: 18px; }
+.cn-info-row { display: flex; align-items: center; gap: 14px; }
+
+.cn-info-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--cn-primary) 12%, var(--cn-elevated));
+  color: var(--cn-accent);
+}
+
+.cn-info dt { font-size: 12px; color: var(--cn-muted); }
+.cn-info dd { margin: 3px 0 0; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Skeleton */
+.cn-skel { position: relative; overflow: hidden; background: var(--cn-elevated); }
+
+.cn-skel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.07) 50%, transparent 70%);
+  background-size: 220% 100%;
+  animation: cn-shimmer 1.4s linear infinite;
+}
+
+@keyframes cn-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+
+.cn-skel-avatar { width: 112px; height: 112px; margin-top: -56px; border-radius: 999px; border: 5px solid var(--cn-surface); }
+.cn-skel-lines { display: flex; flex-direction: column; gap: 12px; }
+.cn-skel-line { display: block; height: 14px; border-radius: 999px; }
+.cn-skel-stat { display: block; height: 76px; border-radius: 18px; }
+.cn-skel-card { display: block; aspect-ratio: 9 / 14; border-radius: 20px; }
+
+.cn-w-30 { width: 30%; }
+.cn-w-50 { width: 50%; }
+.cn-w-80 { width: 80%; }
+
+.cn-hero .cn-banner.cn-skel { border-radius: 0; }
+.cn-skel-lines { padding-top: 4px; }
+.cn-page .cn-grid { margin-top: 28px; }
+
+/* Breakpoints */
+@media (min-width: 640px) {
+  .cn-page { padding: 28px 24px 96px; }
+  .cn-banner { height: 240px; }
+  .cn-banner-pill-right { display: inline-flex; }
+  .cn-banner-pill-left { left: 28px; bottom: 22px; }
+  .cn-banner-pill-right { right: 28px; bottom: 22px; }
+  .cn-hero-body { padding: 0 32px 30px; }
+  .cn-hero-main { flex-direction: row; align-items: flex-end; gap: 22px; }
+  .cn-avatar-wrap { width: 140px; height: 140px; margin-top: -70px; }
+  .cn-skel-avatar { width: 140px; height: 140px; margin-top: -70px; }
+  .cn-identity { padding-bottom: 4px; }
+  .cn-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .cn-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  .cn-actions .cn-btn { flex: 0 0 auto; }
+}
+
+@media (min-width: 1024px) {
+  .cn-page { padding: 36px 32px 112px; }
+  .cn-banner { height: 280px; }
+  .cn-hero-body {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 0 40px 34px;
+  }
+  .cn-actions { flex: 0 0 auto; justify-content: flex-end; }
+  .cn-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .cn-about { grid-template-columns: 1.5fr 1fr; }
+  .cn-card { padding: 28px; }
+}
+
+@media (min-width: 1280px) {
+  .cn-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cn-page *,
+  .cn-page *::before,
+  .cn-page *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+`
