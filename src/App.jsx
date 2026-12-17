@@ -35,6 +35,13 @@ import NotFound from './pages/NotFound'
 import VaultAI from './pages/VaultAI'
 import Notifications from './pages/Notifications'
 
+import MangaExplore from './pages/MangaExplore'
+import MangaDetails from './pages/MangaDetails'
+import MangaRead from './pages/MangaRead'
+import MyManga from './pages/MyManga'
+
+import Studio from './pages/Studio'
+
 import { useAuthStore } from './features/auth/authStore'
 import seasonalThemeManager from './features/seasonal/services/seasonalThemeManager'
 
@@ -221,22 +228,35 @@ function AppLayout() {
           <main className="min-h-screen min-w-0 flex-1">
             <Routes>
               <Route path="/" element={<Home />} />
+
               <Route path="/explore" element={<Explore />} />
+
               <Route path="/watch/:id" element={<Watch />} />
 
               <Route path="/shorts" element={<Shorts />} />
               <Route path="/shorts/:shortId" element={<Shorts />} />
 
               <Route path="/upload" element={<Upload />} />
+
               <Route path="/anime/:id" element={<AnimeDetails />} />
+
               <Route path="/search" element={<Search />} />
+
               <Route path="/my-vault" element={<MyVault />} />
+
               <Route path="/channels" element={<Channels />} />
 
-              <Route path="/channel/:userId" element={<Channel />} />
+              <Route
+                path="/channel/:userId"
+                element={<Channel />}
+              />
 
               <Route path="/profile" element={<Profile />} />
-              <Route path="/profile/:userId" element={<Profile />} />
+
+              <Route
+                path="/profile/:userId"
+                element={<Profile />}
+              />
 
               <Route
                 path="/notifications"
@@ -244,8 +264,25 @@ function AppLayout() {
               />
 
               <Route path="/settings" element={<Settings />} />
+
               <Route path="/vault-ai" element={<VaultAI />} />
+
               <Route path="/admin" element={<Home />} />
+
+              {/* Creator Studio */}
+              <Route path="/studio" element={<Studio />} />
+
+              {/* Manga */}
+              <Route path="/manga" element={<MangaExplore />} />
+
+              <Route path="/manga/:id" element={<MangaDetails />} />
+
+              <Route
+                path="/manga/:id/read/:chapter"
+                element={<MangaRead />}
+              />
+
+              <Route path="/my-manga" element={<MyManga />} />
 
               <Route path="*" element={<NotFound />} />
             </Routes>
@@ -301,7 +338,6 @@ export default function App() {
   return (
     <>
       <SeasonalThemeInitializer />
-
       <SmoothScroll />
       <ScrollToTop />
 

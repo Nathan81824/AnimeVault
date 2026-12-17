@@ -32,6 +32,7 @@ import {
   Zap,
   Shuffle,
   Crown,
+  BookOpen,
 } from "lucide-react";
 
 import { getTrendingAnime } from "../lib/jikan";
@@ -41,13 +42,16 @@ import { useAnimeStore } from "../features/anime/animeStore";
 import SearchBox from "../components/search/SearchBox";
 import useSearchStore from "../features/search/searchStore";
 import useSearchResults from "../features/search/services/useSearchResults";
+import mangaService from "../features/manga/mangaService";
 
-const MAX_HOME_SHORTS = 100;
-const GUARANTEED_FRESH_SHORTS = 10;
-const PREVIEW_HOVER_DELAY = 220;
-const MORE_SHORTS_BATCH = 20;
-const MORE_ANIME_PER_PAGE = 24;
+const SHORTS_PER_SECTION = 5;
 const INITIAL_SHORTS_FETCHED = 100;
+const MORE_SHORTS_PER_STEP = 10;
+const MORE_SHORTS_FETCH = 30;
+const VIEW_COUNT_CONCURRENCY = 10;
+const VIEW_COUNT_TIMEOUT_MS = 6000;
+const PREVIEW_HOVER_DELAY = 220;
+const MORE_ANIME_PER_PAGE = 24;
 
 const FALLBACK_ANIME = [
   {
@@ -86,7 +90,6 @@ const FALLBACK_ANIME = [
 const getTitle = (anime) => {
   if (!anime) return "Unknown Anime";
 
-  // AniList style: title is an object { romaji, english, native }
   if (anime.title && typeof anime.title === "object") {
     return (
       anime.title.english ||
@@ -96,7 +99,6 @@ const getTitle = (anime) => {
     );
   }
 
-  // Flat fields from various sources
   return (
     anime.titleEnglish ||
     anime.title_english ||
@@ -105,6 +107,17 @@ const getTitle = (anime) => {
     anime.title_romaji ||
     anime.anime_title ||
     "Unknown Anime"
+  );
+};
+
+const getMangaTitle = (manga) => {
+  if (!manga) return "Unknown Manga";
+  return (
+    manga.title ||
+    manga.title_english ||
+    manga.title_romaji ||
+    manga.title_native ||
+    "Unknown Manga"
   );
 };
 
@@ -125,6 +138,14 @@ const getCover = (anime) =>
   anime?.bannerImage ||
   null;
 
+const getMangaCover = (manga) =>
+  manga?.cover_image ||
+  manga?.coverImage ||
+  manga?.coverImage?.extraLarge ||
+  manga?.coverImage?.large ||
+  manga?.coverImage?.medium ||
+  null;
+
 const getDescription = (anime) => {
   const description = anime?.synopsis || anime?.description || "";
   if (!description) {
@@ -135,6 +156,14 @@ const getDescription = (anime) => {
 
 const formatStatus = (status) => {
   if (!status) return "Anime";
+  return String(status)
+    .toLowerCase()
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+};
+
+const formatMangaStatus = (status) => {
+  if (!status) return "Manga";
   return String(status)
     .toLowerCase()
     .replaceAll("_", " ")
@@ -329,84 +358,66 @@ const shuffleShorts = (items) => {
   return result;
 };
 
-/**
- * Builds homepage Short sections.
- * - Different sizes that fit the layout: Latest 6, Trending 5, Creator up to 3, Random 6.
- * - Newest shorts are prioritized (especially in Latest).
- * - Same short is strongly avoided across sections (only reused if a section would otherwise be empty).
- * - No section contains more than 3 shorts from the same creator.
- * - Heavy shuffle so variety stays high.
- */
+const EMPTY_SHORT_SECTIONS = { trending: [], latest: [], creator: null, random: [], remaining: [] };
+
+const chunkItems = (items, size) => {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  return chunks;
+};
+
 const buildShortSections = (shorts) => {
-  const pool = Array.isArray(shorts) ? shorts.filter(Boolean) : [];
-  const empty = { trending: [], latest: [], creator: null, random: [] };
+  const pool = [];
+  const seenIds = new Set();
 
-  if (!pool.length) return empty;
+  for (const short of Array.isArray(shorts) ? shorts : []) {
+    const id = String(getShortId(short) || "");
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    pool.push(short);
+  }
 
-  const byViews = (a, b) => getShortViews(b) - getShortViews(a);
+  if (!pool.length) return EMPTY_SHORT_SECTIONS;
+
   const byNewest = (a, b) => getShortTimestamp(b) - getShortTimestamp(a);
+  const byViews = (a, b) => getShortViews(b) - getShortViews(a) || byNewest(a, b);
 
-  const MAX_PER_CREATOR = 3;
+  const SOFT_CREATOR_LIMIT = 2;
   const usedIds = new Set();
+  const idOf = (short) => String(getShortId(short));
+  const creatorKey = (short) => String(getShortCreatorId(short) || `solo-${idOf(short)}`);
 
-  const idOf = (short) => String(getShortId(short) || "");
-
-  const markUsed = (items) => {
-    items.forEach((short) => {
-      const id = idOf(short);
-      if (id) usedIds.add(id);
-    });
-  };
-
-  const pickWithCreatorLimit = (candidates, maxCount, preferUnused = true) => {
+  const pick = (candidates, maxCount) => {
     const result = [];
     const counts = new Map();
 
-    const tryPick = (list) => {
-      for (const short of list) {
+    for (const limit of [SOFT_CREATOR_LIMIT, Infinity]) {
+      for (const short of candidates) {
         if (result.length >= maxCount) break;
         const id = idOf(short);
-        if (preferUnused && id && usedIds.has(id)) continue;
+        if (usedIds.has(id) || result.includes(short)) continue;
 
-        const creatorId = String(getShortCreatorId(short) || `solo-${id}`);
-        const used = counts.get(creatorId) || 0;
-        if (used >= MAX_PER_CREATOR) continue;
+        const key = creatorKey(short);
+        const count = counts.get(key) || 0;
+        if (count >= limit) continue;
 
         result.push(short);
-        counts.set(creatorId, used + 1);
+        counts.set(key, count + 1);
       }
-    };
-
-    tryPick(candidates);
-
-    // Only if we still need more, allow previously used shorts
-    if (result.length < maxCount) {
-      tryPick(candidates);
     }
 
+    result.forEach((short) => usedIds.add(idOf(short)));
     return result;
   };
 
-  // 1. Latest – newest short from each of the first 6 different accounts, then shuffle order
-  const latestByCreator = new Map();
-  [...pool].sort(byNewest).forEach((short) => {
-    const creatorId = String(getShortCreatorId(short) || `solo-${idOf(short)}`);
-    if (!latestByCreator.has(creatorId)) {
-      latestByCreator.set(creatorId, short);
-    }
-  });
-  const latest = shuffleArray(Array.from(latestByCreator.values()).slice(0, 6));
-  markUsed(latest);
+  const trending = pick([...pool].filter((short) => getShortViews(short) > 0).sort(byViews), SHORTS_PER_SECTION);
+  const latest = pick([...pool].sort(byNewest), SHORTS_PER_SECTION);
 
-  // 2. Trending – most viewed mixed with strong shuffle, up to 5
-  const trendingCandidates = shuffleArray(shuffleArray([...pool].sort(byViews).slice(0, 30)));
-  const trending = pickWithCreatorLimit(trendingCandidates, 5, true);
-  markUsed(trending);
-
-  // 3. Popular creator – one standout creator, max 3 of their shorts
   let creator = null;
   const groups = new Map();
+
   for (const short of pool) {
+    if (usedIds.has(idOf(short))) continue;
     const id = getShortCreatorId(short);
     if (!id) continue;
     const key = String(id);
@@ -414,34 +425,28 @@ const buildShortSections = (shorts) => {
     groups.get(key).push(short);
   }
 
-  const rankedCreators = Array.from(groups.values())
-    .map((items) => ({
-      items,
-      totalViews: items.reduce((sum, s) => sum + getShortViews(s), 0),
-    }))
-    .sort((a, b) => b.totalViews - a.totalViews || b.items.length - a.items.length);
+  const bestGroup = Array.from(groups.values())
+    .filter((items) => items.length >= 2)
+    .map((items) => ({ items, totalViews: items.reduce((sum, item) => sum + getShortViews(item), 0) }))
+    .sort((a, b) => b.totalViews - a.totalViews || b.items.length - a.items.length)[0];
 
-  if (rankedCreators.length) {
-    const best = rankedCreators[0];
-    const picked = pickWithCreatorLimit(shuffleArray([...best.items].sort(byViews)), MAX_PER_CREATOR, true);
+  if (bestGroup) {
+    const picked = pick([...bestGroup.items].sort(byViews), SHORTS_PER_SECTION);
+
     if (picked.length) {
       creator = {
         info: getShortCreatorInfo(picked[0]),
         shorts: picked,
-        totalViews: picked.reduce((sum, s) => sum + getShortViews(s), 0),
+        totalViews: picked.reduce((sum, item) => sum + getShortViews(item), 0),
       };
-      markUsed(picked);
     }
   }
 
-  // 4. Random / discover – multiple strong shuffles, up to 6, prefer unused
-  let mixed = shuffleArray(pool);
-  mixed = shuffleArray(mixed);
-  mixed = shuffleShorts(mixed);
-  mixed = shuffleArray(mixed);
-  const random = pickWithCreatorLimit(mixed, 6, true);
+  const leftovers = shuffleShorts(pool.filter((short) => !usedIds.has(idOf(short))));
+  const random = pick(leftovers, SHORTS_PER_SECTION);
+  const remaining = shuffleShorts(pool.filter((short) => !usedIds.has(idOf(short))));
 
-  return { trending, latest, creator, random };
+  return { trending, latest, creator, random, remaining };
 };
 
 const getActualViewCount = (result, fallback = 0) => {
@@ -449,6 +454,75 @@ const getActualViewCount = (result, fallback = 0) => {
   if (!result || result.success === false) return fallback;
   const count = result.viewCount ?? result.view_count ?? result.count ?? result.views ?? result.data?.count;
   return count === undefined || count === null ? fallback : Number(count);
+};
+
+const withCreatorProfiles = async (items) => {
+  const missing = [...new Set(
+    items.filter((short) => !(short.profile || short.creator)).map(getShortCreatorId).filter(Boolean)
+  )];
+
+  let profileMap = new Map();
+
+  if (missing.length) {
+    const { data, error: profilesError } = await supabase
+      .from("profiles")
+      .select("id, username, display_name, avatar_url")
+      .in("id", missing);
+
+    if (profilesError) console.error("Could not load Short creator profiles:", profilesError);
+    else profileMap = new Map((data || []).map((profile) => [profile.id, profile]));
+  }
+
+  return items.map((short) => {
+    const creatorId = getShortCreatorId(short);
+    return {
+      ...short,
+      creator_id: creatorId,
+      profile: short.profile || short.creator || (creatorId && profileMap.get(creatorId)) || null,
+    };
+  });
+};
+
+const withViewCounts = async (items) => {
+  if (typeof shortService.getViewCount !== "function" || !items.length) return items;
+
+  const counts = new Map();
+  let cursor = 0;
+  let timedOut = false;
+
+  const worker = async () => {
+    while (!timedOut && cursor < items.length) {
+      const short = items[cursor++];
+      const id = getShortId(short);
+      if (!id) continue;
+
+      try {
+        const result = await shortService.getViewCount(id);
+        if (result?.success !== false) {
+          counts.set(String(id), getActualViewCount(result, getShortViews(short)));
+        }
+      } catch (err) {
+        console.error(`Could not load views for Short ${id}:`, err);
+      }
+    }
+  };
+
+  const timeout = new Promise((resolve) => {
+    window.setTimeout(() => {
+      timedOut = true;
+      resolve();
+    }, VIEW_COUNT_TIMEOUT_MS);
+  });
+
+  await Promise.race([
+    Promise.all(Array.from({ length: Math.min(VIEW_COUNT_CONCURRENCY, items.length) }, worker)),
+    timeout,
+  ]);
+
+  return items.map((short) => {
+    const count = counts.get(String(getShortId(short)));
+    return count === undefined ? short : { ...short, viewCount: count, view_count: count };
+  });
 };
 
 const getShortVideoUrl = (short) =>
@@ -471,7 +545,6 @@ const getShortThumbnail = (short, youtubeId) =>
 /*                         Shorts preview coordination                        */
 /* -------------------------------------------------------------------------- */
 
-// Only one Short can preview at a time. Home owns the active id.
 const ShortPreviewContext = createContext({
   activeId: null,
   setActiveId: () => {},
@@ -778,6 +851,49 @@ function AnimeCard({ anime }) {
   );
 }
 
+function MangaCard({ manga }) {
+  const title = getMangaTitle(manga);
+  const image = getMangaCover(manga);
+
+  return (
+    <Link to={`/manga/${manga.id}`} className="group block min-w-0">
+      <div className="theme-card relative aspect-[3/4.2] overflow-hidden rounded-2xl transition duration-300 group-hover:-translate-y-1">
+        {image ? (
+          <img src={image} alt={title} loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-110" onError={(event) => { event.currentTarget.style.display = "none"; }} />
+        ) : (
+          <div className="hp-fallback flex h-full items-center justify-center p-4 text-center">
+            <span className="font-bold">{title}</span>
+          </div>
+        )}
+
+        <div className="absolute inset-0 bg-gradient-to-t from-black via-black/15 to-transparent" />
+
+        {manga.score > 0 && (
+          <div className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-lg bg-black/80 px-2.5 py-1.5 text-xs font-bold text-white">
+            <Star size={12} fill="currentColor" style={{ color: "var(--theme-accent)" }} />
+            {Number(manga.score) > 10
+              ? (Number(manga.score) / 10).toFixed(1)
+              : Number(manga.score).toFixed(1)}
+          </div>
+        )}
+
+        <div className="absolute inset-x-0 bottom-0 p-4">
+          {manga.genres?.[0] && <span className="hp-badge mb-2 inline-block rounded-md px-2 py-1 text-[9px] font-black uppercase tracking-wider">{manga.genres[0]}</span>}
+          <h3 className="line-clamp-2 text-sm font-bold leading-5 text-white sm:text-base">{title}</h3>
+          <p className="mt-2 text-[11px] text-white/80">
+            {formatMangaStatus(manga.status)}
+            {manga.chapters ? ` · ${manga.chapters} Ch.` : ""}
+          </p>
+        </div>
+
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition duration-300 group-hover:opacity-100">
+          <span className="hp-btn hp-btn-primary grid h-11 w-11 place-items-center rounded-full"><BookOpen size={17} /></span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
 function AnimeSection({ title, subtitle, animeList, loading, viewAllTo, eyebrow = "Anime collection", icon: Icon = Flame }) {
   if (!loading && animeList.length === 0) return null;
 
@@ -791,6 +907,25 @@ function AnimeSection({ title, subtitle, animeList, loading, viewAllTo, eyebrow 
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {animeList.map((anime) => <AnimeCard key={anime.id} anime={anime} />)}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MangaSection({ title, subtitle, mangaList, loading, viewAllTo, eyebrow = "Manga collection", icon: Icon = BookOpen }) {
+  if (!loading && mangaList.length === 0) return null;
+
+  return (
+    <section className="mx-auto max-w-7xl px-5 py-12 sm:px-8 lg:px-12">
+      <SectionHeading eyebrow={eyebrow} title={title} subtitle={subtitle} icon={Icon} link={viewAllTo} />
+      {loading ? (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {Array.from({ length: 6 }).map((_, i) => <div key={i} className="theme-card aspect-[3/4.2] animate-pulse rounded-2xl" />)}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {mangaList.map((manga) => <MangaCard key={manga.id} manga={manga} />)}
         </div>
       )}
     </section>
@@ -815,6 +950,42 @@ function FavoritesSection({ favorites, loading }) {
           <h3 className="text-lg font-bold">Your favorites will appear here</h3>
           <p className="hp-muted mx-auto mt-2 max-w-md text-sm leading-6">Save anime from their details pages and they will show up in this collection.</p>
           <Link to="/search" className="hp-btn hp-btn-primary mt-5 inline-flex items-center gap-2 rounded-xl px-5 py-3 text-xs font-bold">Discover Anime <ArrowRight size={15} /></Link>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MangaLibrarySection({ library, loading }) {
+  return (
+    <section className="mx-auto max-w-7xl px-5 py-12 sm:px-8 lg:px-12">
+      <SectionHeading eyebrow="Your reading list" title="Your Manga Library" subtitle="Manga you've added to your personal library." icon={BookOpen} link="/manga" />
+      {loading ? (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {Array.from({ length: 6 }).map((_, i) => <div key={i} className="theme-card aspect-[3/4.2] animate-pulse rounded-2xl" />)}
+        </div>
+      ) : library.length ? (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {library.slice(0, 12).map((entry) => (
+            <MangaCard
+              key={entry.manga_id}
+              manga={{
+                id: entry.manga_id,
+                title: entry.title || "Saved Manga",
+                cover_image: entry.cover_image,
+                coverImage: entry.cover_image,
+                status: entry.status,
+                score: entry.score || 0,
+              }}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="theme-card rounded-2xl border border-dashed px-6 py-10 text-center">
+          <BookOpen size={30} className="hp-accent mx-auto mb-4" aria-hidden="true" />
+          <h3 className="text-lg font-bold">Your manga library is empty</h3>
+          <p className="hp-muted mx-auto mt-2 max-w-md text-sm leading-6">Add manga from their pages and they will appear here for quick access.</p>
+          <Link to="/manga" className="hp-btn hp-btn-primary mt-5 inline-flex items-center gap-2 rounded-xl px-5 py-3 text-xs font-bold">Explore Manga <ArrowRight size={15} /></Link>
         </div>
       )}
     </section>
@@ -1038,7 +1209,6 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
   const showMedia = isActive && mediaReady;
   const hasThumbnail = Boolean(thumbnail) && !thumbnailFailed;
 
-  // The embed URL never depends on mute state, so toggling sound can never reload it.
   const youtubeEmbedUrl = youtubeId
     ? `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&mute=0&loop=1&playlist=${youtubeId}&playsinline=1&controls=0&rel=0&modestbranding=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`
     : "";
@@ -1055,7 +1225,6 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
   const requestPreview = useCallback(() => {
     if (!canPreview) return;
     window.clearTimeout(hoverTimerRef.current);
-    // Small hover-intent delay so sweeping the mouse across the row loads nothing.
     hoverTimerRef.current = window.setTimeout(() => {
       setActiveId(previewId);
     }, PREVIEW_HOVER_DELAY);
@@ -1067,7 +1236,6 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
   }, [previewId, setActiveId]);
 
   const handlePointerEnter = (event) => {
-    // Touch devices have no hover: tapping a card just opens the Short.
     if (event.pointerType && event.pointerType !== "mouse") return;
     requestPreview();
   };
@@ -1093,12 +1261,10 @@ function ShortCard({ short, variant = "default", size = "rail" }) {
     mutedRef.current = nextMuted;
     setMuted(nextMuted);
 
-    // Imperative only: no remount, no src change, playback position is untouched.
     if (videoRef.current) videoRef.current.muted = nextMuted;
     if (isYouTube) sendYoutubeCommand(nextMuted ? "mute" : "unMute");
   };
 
-  // Reset media state when this card stops being the active preview (keep mute preference).
   useEffect(() => {
     if (isActive) return;
     window.clearTimeout(readyTimerRef.current);
@@ -1245,7 +1411,6 @@ function ShortsSkeleton({ count = 4, size = "rail" }) {
 /*                              Shorts sections                               */
 /* -------------------------------------------------------------------------- */
 
-// 1. Trending: ranked row with outlined numerals.
 function TrendingShortsSection({ shorts, loading }) {
   if (!loading && !shorts.length) return null;
 
@@ -1279,7 +1444,6 @@ function TrendingShortsSection({ shorts, loading }) {
   );
 }
 
-// 2. Latest: contained panel with a "New" badge and upload time.
 function LatestShortsSection({ shorts, loading }) {
   if (!loading && !shorts.length) return null;
 
@@ -1289,7 +1453,7 @@ function LatestShortsSection({ shorts, loading }) {
         <SectionHeading
           eyebrow="Just uploaded"
           title="Latest Shorts"
-          subtitle="Newest Short from each of the first six accounts."
+          subtitle="The five newest Shorts from across the community."
           icon={Zap}
           link="/shorts"
           linkLabel="See all Shorts"
@@ -1309,7 +1473,6 @@ function LatestShortsSection({ shorts, loading }) {
   );
 }
 
-// 3. Popular creator: profile panel on the left, their Shorts on the right.
 function CreatorShortsSection({ creator }) {
   if (!creator?.shorts?.length) return null;
 
@@ -1361,7 +1524,6 @@ function CreatorShortsSection({ creator }) {
   );
 }
 
-// 4. Random: compact cards with a "Surprise me" shortcut.
 function RandomShortsSection({ shorts, pool }) {
   const surpriseId = useMemo(() => {
     const candidates = (Array.isArray(pool) ? pool : []).map(getShortId).filter(Boolean);
@@ -1414,7 +1576,6 @@ const MORE_SHORTS_COPY = [
   { eyebrow: "From across the vault", title: "More from creators", subtitle: "Even more Shorts from the community." },
 ];
 
-// Used by infinite scroll: one extra rail of Shorts per loaded batch.
 function MoreShortsSection({ shorts, index = 0 }) {
   if (!shorts.length) return null;
 
@@ -1443,10 +1604,8 @@ function MoreShortsSection({ shorts, index = 0 }) {
   );
 }
 
-// Sections fetched while searching from Home (characters and studios live on /search).
 const HOME_SEARCH_KEYS = ["anime", "shorts", "creators"];
 
-// Search results use their own shape; map them to what Home's ShortCard expects.
 const toHomeShort = (item) => ({
   id: item.id,
   user_id: item.userId,
@@ -1603,6 +1762,7 @@ function Divider() {
 export default function Home() {
   const [anime, setAnime] = useState([]);
   const [shorts, setShorts] = useState([]);
+  const [shortSections, setShortSections] = useState(EMPTY_SHORT_SECTIONS);
   const [favorites, setFavorites] = useState([]);
   const [channelActivities, setChannelActivities] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1612,6 +1772,15 @@ export default function Home() {
   const [error, setError] = useState("");
   const [watchProgressLoading, setWatchProgressLoading] = useState(true);
   const [activePreviewId, setActivePreviewId] = useState(null);
+
+  // Manga states
+  const [trendingManga, setTrendingManga] = useState([]);
+  const [popularManga, setPopularManga] = useState([]);
+  const [topRatedManga, setTopRatedManga] = useState([]);
+  const [recentManga, setRecentManga] = useState([]);
+  const [mangaLibrary, setMangaLibrary] = useState([]);
+  const [mangaLoading, setMangaLoading] = useState(true);
+  const [mangaLibraryLoading, setMangaLibraryLoading] = useState(true);
 
   // Infinite scroll
   const [extraBlocks, setExtraBlocks] = useState([]);
@@ -1627,11 +1796,12 @@ export default function Home() {
   const shortsDoneRef = useRef(false);
   const seenAnimeRef = useRef(new Set());
   const seenShortsRef = useRef(new Set());
+  const shortsQueueRef = useRef([]);
+  const shortsRequestRef = useRef(0);
 
   const watchProgress = useAnimeStore((state) => state.watchProgress);
   const fetchWatchProgress = useAnimeStore((state) => state.fetchWatchProgress);
 
-  // Live search: what you type in the search box replaces the page content with results.
   const liveQuery = useSearchStore((state) => state.liveQuery);
   const setLiveQuery = useSearchStore((state) => state.setLiveQuery) ?? (() => {});
   const searchText = (liveQuery ?? "").trim();
@@ -1657,6 +1827,44 @@ export default function Home() {
       setError("Anime could not be loaded. Showing featured picks instead.");
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const loadHomeManga = useCallback(async () => {
+    setMangaLoading(true);
+    try {
+      const [trending, popular, topRated, recent] = await Promise.all([
+        mangaService.getTrendingManga(1, 12).catch(() => []),
+        mangaService.getPopularManga(1, 12).catch(() => []),
+        mangaService.getTopRatedManga(1, 12).catch(() => []),
+        mangaService.getRecentlyUpdatedManga(1, 12).catch(() => []),
+      ]);
+
+      setTrendingManga(Array.isArray(trending) ? trending : []);
+      setPopularManga(Array.isArray(popular) ? popular : []);
+      setTopRatedManga(Array.isArray(topRated) ? topRated : []);
+      setRecentManga(Array.isArray(recent) ? recent : []);
+    } catch (err) {
+      console.error("Home manga loading error:", err);
+      setTrendingManga([]);
+      setPopularManga([]);
+      setTopRatedManga([]);
+      setRecentManga([]);
+    } finally {
+      setMangaLoading(false);
+    }
+  }, []);
+
+  const loadMangaLibrary = useCallback(async () => {
+    setMangaLibraryLoading(true);
+    try {
+      const library = await mangaService.getMangaLibrary().catch(() => []);
+      setMangaLibrary(Array.isArray(library) ? library : []);
+    } catch (err) {
+      console.error("Could not load manga library:", err);
+      setMangaLibrary([]);
+    } finally {
+      setMangaLibraryLoading(false);
     }
   }, []);
 
@@ -1775,61 +1983,39 @@ export default function Home() {
   }, []);
 
   const loadHomeShorts = useCallback(async () => {
+    const requestId = ++shortsRequestRef.current;
     setShortsLoading(true);
+
     try {
-      const result = await shortService.getPublishedShorts({ limit: 100, offset: 0 });
+      const result = await shortService.getPublishedShorts({ limit: INITIAL_SHORTS_FETCHED, offset: 0 });
       if (!result?.success) throw new Error(result?.error || "Unable to load published Shorts.");
 
-      const publishedShorts = Array.isArray(result.shorts) ? result.shorts : [];
-      const creatorIds = [...new Set(publishedShorts.map(getShortCreatorId).filter(Boolean))];
-      let profileMap = new Map();
+      const published = (Array.isArray(result.shorts) ? result.shorts : []).filter(getShortId);
 
-      if (creatorIds.length) {
-        const { data: profiles, error: profilesError } = await supabase.from("profiles").select("id, username, display_name, avatar_url").in("id", creatorIds);
-        if (profilesError) console.error("Could not load Short creator profiles:", profilesError);
-        else profileMap = new Map((profiles || []).map((profile) => [profile.id, profile]));
-      }
+      const withProfiles = await withCreatorProfiles(published);
+      const withViews = await withViewCounts(withProfiles);
 
-      const shortsWithProfiles = publishedShorts.map((short) => {
-        const creatorId = getShortCreatorId(short);
-        return { ...short, creator_id: creatorId, profile: (creatorId && profileMap.get(creatorId)) || short.profile || short.creator || null };
-      });
+      if (requestId !== shortsRequestRef.current) return;
 
-      // Newest always included, then the rest are thoroughly mixed so different shorts appear.
-      const newestFirst = [...shortsWithProfiles].sort(
-        (a, b) => getShortTimestamp(b) - getShortTimestamp(a)
-      );
-      const guaranteed = newestFirst.slice(0, GUARANTEED_FRESH_SHORTS);
-      const guaranteedIds = new Set(guaranteed.map((item) => String(getShortId(item))));
-      let others = shortsWithProfiles.filter((item) => !guaranteedIds.has(String(getShortId(item))));
-      // Multiple shuffle passes for stronger mixing
-      others = shuffleShorts(others);
-      others = shuffleArray(others);
-      others = shuffleArray(others);
-      const randomized = [...guaranteed, ...others].slice(0, MAX_HOME_SHORTS);
+      const sections = buildShortSections(withViews);
 
-      const shortsWithViews = await Promise.all(randomized.map(async (short) => {
-        const id = getShortId(short);
-        if (!id || typeof shortService.getViewCount !== "function") return short;
+      seenShortsRef.current = new Set(withViews.map((item) => String(getShortId(item))));
+      shortsQueueRef.current = sections.remaining;
+      shortsOffsetRef.current = published.length;
+      shortsDoneRef.current = published.length < INITIAL_SHORTS_FETCHED;
 
-        try {
-          const viewResult = await shortService.getViewCount(id);
-          const actualViews = getActualViewCount(viewResult, short.viewCount ?? short.view_count ?? 0);
-          return { ...short, viewCount: actualViews, view_count: actualViews };
-        } catch (viewError) {
-          console.error(`Could not load views for Short ${id}:`, viewError);
-          return short;
-        }
-      }));
+      setShorts(withViews);
+      setShortSections(sections);
 
-      setShorts(shortsWithViews);
-      // Start infinite-scroll offset from the number we actually received so nothing is skipped.
-      shortsOffsetRef.current = publishedShorts.length;
+      if (shortsDoneRef.current && !sections.remaining.length && animeDoneRef.current) setHasMore(false);
     } catch (err) {
       console.error("Home Shorts error:", err);
+      if (requestId !== shortsRequestRef.current) return;
       setShorts([]);
+      setShortSections(EMPTY_SHORT_SECTIONS);
+      shortsDoneRef.current = true;
     } finally {
-      setShortsLoading(false);
+      if (requestId === shortsRequestRef.current) setShortsLoading(false);
     }
   }, []);
 
@@ -1850,19 +2036,13 @@ export default function Home() {
     loadHomeFavorites();
     loadChannelActivity();
     loadWatchProgress();
-  }, [loadHomeAnime, loadHomeShorts, loadHomeFavorites, loadChannelActivity, loadWatchProgress]);
+    loadHomeManga();
+    loadMangaLibrary();
+  }, [loadHomeAnime, loadHomeShorts, loadHomeFavorites, loadChannelActivity, loadWatchProgress, loadHomeManga, loadMangaLibrary]);
 
-  // Remember everything already on screen so later batches never repeat it.
   useEffect(() => {
     anime.forEach((item) => item?.id && seenAnimeRef.current.add(String(item.id)));
   }, [anime]);
-
-  useEffect(() => {
-    shorts.forEach((item) => {
-      const id = getShortId(item);
-      if (id) seenShortsRef.current.add(String(id));
-    });
-  }, [shorts]);
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current) return;
@@ -1873,23 +2053,22 @@ export default function Home() {
 
     try {
       const wantAnime = !animeDoneRef.current;
-      const wantShorts = !shortsDoneRef.current;
+      const queue = shortsQueueRef.current;
+      const needServerShorts = queue.length < MORE_SHORTS_PER_STEP && !shortsDoneRef.current;
 
       const [animeResult, shortsResult] = await Promise.allSettled([
         wantAnime
           ? getTrendingAnime({ page: animePageRef.current, perPage: MORE_ANIME_PER_PAGE })
           : Promise.resolve(null),
-        wantShorts
-          ? shortService.getPublishedShorts({ limit: MORE_SHORTS_BATCH, offset: shortsOffsetRef.current })
+        needServerShorts
+          ? shortService.getPublishedShorts({ limit: MORE_SHORTS_FETCH, offset: shortsOffsetRef.current })
           : Promise.resolve(null),
       ]);
 
       let newAnime = [];
-      let newShorts = [];
       let failures = 0;
       let attempts = 0;
 
-      // Anime
       if (wantAnime) {
         attempts += 1;
 
@@ -1912,15 +2091,14 @@ export default function Home() {
         }
       }
 
-      // Shorts
-      if (wantShorts) {
+      if (needServerShorts) {
         attempts += 1;
 
         if (shortsResult.status === "fulfilled" && shortsResult.value?.success) {
           const published = Array.isArray(shortsResult.value.shorts) ? shortsResult.value.shorts : [];
 
-          shortsOffsetRef.current += MORE_SHORTS_BATCH;
-          if (published.length < MORE_SHORTS_BATCH) shortsDoneRef.current = true;
+          shortsOffsetRef.current += published.length;
+          if (published.length < MORE_SHORTS_FETCH) shortsDoneRef.current = true;
 
           const fresh = published.filter((item) => {
             const id = getShortId(item);
@@ -1929,54 +2107,26 @@ export default function Home() {
             return true;
           });
 
-          const creatorIds = [...new Set(fresh.map(getShortCreatorId).filter(Boolean))];
-          let profileMap = new Map();
-
-          if (creatorIds.length) {
-            const { data: profiles, error: profilesError } = await supabase
-              .from("profiles")
-              .select("id, username, display_name, avatar_url")
-              .in("id", creatorIds);
-
-            if (profilesError) console.error("Could not load Short creator profiles:", profilesError);
-            else profileMap = new Map((profiles || []).map((profile) => [profile.id, profile]));
-          }
-
-          const withProfiles = fresh.map((item) => {
-            const creatorId = getShortCreatorId(item);
-            return { ...item, creator_id: creatorId, profile: (creatorId && profileMap.get(creatorId)) || item.profile || item.creator || null };
-          });
-
-          newShorts = await Promise.all(
-            shuffleArray(shuffleShorts(withProfiles)).slice(0, MORE_SHORTS_BATCH).map(async (item) => {
-              const id = getShortId(item);
-              if (!id || typeof shortService.getViewCount !== "function") return item;
-
-              try {
-                const viewResult = await shortService.getViewCount(id);
-                const actualViews = getActualViewCount(viewResult, item.viewCount ?? item.view_count ?? 0);
-                return { ...item, viewCount: actualViews, view_count: actualViews };
-              } catch {
-                return item;
-              }
-            })
-          );
+          const enriched = await withViewCounts(await withCreatorProfiles(fresh));
+          shortsQueueRef.current.push(...shuffleShorts(enriched));
         } else {
           failures += 1;
           console.error("Could not load more Shorts:", shortsResult.status === "rejected" ? shortsResult.reason : shortsResult.value?.error);
         }
       }
 
-      if (attempts > 0 && failures === attempts) {
+      if (attempts > 0 && failures === attempts && !shortsQueueRef.current.length) {
         setLoadMoreError(true);
         return;
       }
+
+      const newShorts = shortsQueueRef.current.splice(0, MORE_SHORTS_PER_STEP);
 
       if (newAnime.length || newShorts.length) {
         setExtraBlocks((current) => [...current, { id: current.length, anime: newAnime, shorts: newShorts }]);
       }
 
-      if (animeDoneRef.current && shortsDoneRef.current) setHasMore(false);
+      if (animeDoneRef.current && shortsDoneRef.current && !shortsQueueRef.current.length) setHasMore(false);
     } catch (err) {
       console.error("Infinite scroll error:", err);
       setLoadMoreError(true);
@@ -1986,9 +2136,6 @@ export default function Home() {
     }
   }, []);
 
-  // Load the next batch when the bottom of the page comes into view.
-  // The observer is recreated after every batch, so if the sentinel is still
-  // visible (short batch, tall screen) the next batch starts immediately.
   const feedReady = !loading && !shortsLoading;
 
   useEffect(() => {
@@ -2008,12 +2155,10 @@ export default function Home() {
     return () => observer.disconnect();
   }, [feedReady, hasMore, loadingMore, loadMoreError, loadMore, extraBlocks.length, isSearching]);
 
-  // The page content is replaced when a search starts, so start from the top.
   useEffect(() => {
     if (isSearching) window.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [isSearching]);
 
-  // Stop any running preview when the tab is hidden.
   useEffect(() => {
     const handleVisibility = () => {
       if (document.hidden) setActivePreviewId(null);
@@ -2028,8 +2173,6 @@ export default function Home() {
   const popularAnime = uniqueAnime.slice(12, 18);
   const discoveryAnime = uniqueAnime.slice(18, 24);
 
-  const shortSections = useMemo(() => buildShortSections(shorts), [shorts]);
-
   const showTrendingShorts = shortsLoading || shortSections.trending.length > 0;
   const showLatestShorts = shortsLoading || shortSections.latest.length > 0;
   const showCreatorShorts = !shortsLoading && Boolean(shortSections.creator);
@@ -2038,7 +2181,6 @@ export default function Home() {
   return (
     <ShortPreviewContext.Provider value={previewContext}>
       <main id="home-page" className="theme-bg min-h-screen overflow-hidden">
-        {/* The navbar search box is hidden below 1024px, so phones get one here. */}
         <div className="px-5 pt-5 sm:px-8 lg:hidden">
           <SearchBox
             variant="page"
@@ -2062,6 +2204,29 @@ export default function Home() {
         )}
 
         <AnimeSection title="Featured anime" subtitle="Fresh picks to get your next anime adventure started." eyebrow="Handpicked discovery" icon={Sparkles} animeList={featuredAnime} loading={loading} viewAllTo="/trending" />
+
+        {/* Manga sections */}
+        <Divider />
+        <MangaSection
+          title="Trending Manga"
+          subtitle="Manga the community is reading the most right now."
+          eyebrow="Most popular right now"
+          icon={TrendingUp}
+          mangaList={trendingManga}
+          loading={mangaLoading}
+          viewAllTo="/manga"
+        />
+
+        <Divider />
+        <MangaSection
+          title="Popular Manga"
+          subtitle="All-time favorites from the manga vault."
+          eyebrow="All-time favorites"
+          icon={Flame}
+          mangaList={popularManga}
+          loading={mangaLoading}
+          viewAllTo="/manga"
+        />
 
         {showLatestShorts && (
           <>
@@ -2097,6 +2262,32 @@ export default function Home() {
         <Divider />
         <FavoritesSection favorites={favorites} loading={favoritesLoading} />
 
+        {/* More manga */}
+        <Divider />
+        <MangaSection
+          title="Top Rated Manga"
+          subtitle="The highest-rated manga according to readers."
+          eyebrow="Highest scores"
+          icon={Star}
+          mangaList={topRatedManga}
+          loading={mangaLoading}
+          viewAllTo="/manga"
+        />
+
+        <Divider />
+        <MangaSection
+          title="Recently Updated Manga"
+          subtitle="Manga with fresh chapters and updates."
+          eyebrow="New chapters"
+          icon={Zap}
+          mangaList={recentManga}
+          loading={mangaLoading}
+          viewAllTo="/manga"
+        />
+
+        <Divider />
+        <MangaLibrarySection library={mangaLibrary} loading={mangaLibraryLoading} />
+
         {showRandomShorts && (
           <>
             <Divider />
@@ -2126,12 +2317,12 @@ export default function Home() {
               </>
             )}
 
-            {block.shorts.length > 0 && (
-              <>
+            {chunkItems(block.shorts, SHORTS_PER_SECTION).map((rail, railIndex) => (
+              <div key={railIndex}>
                 <Divider />
-                <MoreShortsSection shorts={block.shorts} index={block.id} />
-              </>
-            )}
+                <MoreShortsSection shorts={rail} index={block.id * 2 + railIndex} />
+              </div>
+            ))}
           </div>
         ))}
 
@@ -2157,7 +2348,6 @@ export default function Home() {
           <p className="hp-muted px-5 py-10 text-center text-sm">You have reached the end of the vault.</p>
         )}
 
-        {/* The call to action is the footer, so it appears once there is nothing left to load. */}
         {!hasMore && (
         <section className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8 lg:px-12">
           <div className="hp-cta relative isolate overflow-hidden rounded-3xl border p-8 sm:p-12">
@@ -2177,12 +2367,6 @@ export default function Home() {
         )}
 
         <style>{`
-          /*
-           * Everything below is scoped to #home-page so no other page is affected.
-           * Every foreground colour comes from the contrast-aware tokens that
-           * theme.js calculates (--theme-text-on-*), never from a hardcoded colour,
-           * so text stays readable on every theme.
-           */
           #home-page {
             --hp-primary: var(--theme-primary, #ff6a00);
             --hp-secondary: var(--theme-secondary, #ff8c42);
@@ -2203,7 +2387,6 @@ export default function Home() {
             color: var(--hp-on-background);
           }
 
-          /* ---- Text roles ---- */
           #home-page .hp-heading { color: var(--hp-on-background); }
           #home-page .hp-muted { color: var(--hp-muted); }
           #home-page .hp-accent { color: var(--hp-brand); }
@@ -2212,7 +2395,6 @@ export default function Home() {
           #home-page .creator-name:hover,
           #home-page .creator-name:focus-visible { color: var(--hp-brand); }
 
-          /* ---- Buttons: background and text always come as a matched pair ---- */
           #home-page .hp-btn {
             cursor: pointer;
             border: 1px solid transparent;
@@ -2251,7 +2433,6 @@ export default function Home() {
             color: var(--hp-on-elevated);
           }
 
-          /* ---- Badges and chips ---- */
           #home-page .hp-badge {
             background-color: var(--hp-primary);
             border: 1px solid var(--hp-primary);
@@ -2266,7 +2447,6 @@ export default function Home() {
 
           #home-page .hp-chip svg { color: var(--hp-brand); }
 
-          /* ---- Surfaces ---- */
           #home-page .hp-panel {
             background-color: color-mix(in srgb, var(--hp-surface) 88%, transparent);
             border: 1px solid var(--hp-border);
@@ -2301,13 +2481,11 @@ export default function Home() {
             color: var(--hp-on-elevated);
           }
 
-          /* ---- Glow sits behind content and never tints text ---- */
           #home-page .hp-glow {
             background: radial-gradient(closest-side, var(--hp-glow), transparent);
             opacity: 0.55;
           }
 
-          /* ---- Shorts ---- */
           #home-page .hp-short-media { border-color: var(--hp-border); }
 
           #home-page .hp-rank-number {
@@ -2315,7 +2493,6 @@ export default function Home() {
             -webkit-text-stroke: 2px var(--hp-brand);
           }
 
-          /* The mute button sits on video, so it uses a fixed dark chip rather than a theme colour. */
           #home-page .hp-mute {
             background-color: rgba(9, 9, 11, 0.78);
             border: 1px solid rgba(255, 255, 255, 0.25);
@@ -2339,7 +2516,6 @@ export default function Home() {
             color: var(--hp-on-primary);
           }
 
-          /* Touch screens have no hover previews, so there is nothing to mute. */
           @media (hover: none) {
             #home-page .hp-mute { display: none; }
           }

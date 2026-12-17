@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
@@ -25,6 +26,9 @@ import {
   LoaderCircle,
   Sparkles,
   RefreshCw,
+  Music2,
+  BookOpen,
+  LayoutDashboard,
 } from 'lucide-react'
 
 import { useAuthStore } from '../../features/auth/authStore'
@@ -36,6 +40,9 @@ const navLinks = [
   { name: 'Home', path: '/', icon: Home },
   { name: 'Explore', path: '/explore', icon: Compass },
   { name: 'Shorts', path: '/shorts', icon: Clapperboard },
+  { name: 'Manga', path: '/manga', icon: BookOpen },
+  { name: 'Music', path: '/music', icon: Music2 },
+  { name: 'Studio', path: '/studio', icon: LayoutDashboard },
 ]
 
 const notificationIcons = {
@@ -131,7 +138,6 @@ export default function Navbar() {
   const liveQuery = useSearchStore((state) => state.liveQuery)
   const setLiveQuery = useSearchStore((state) => state.setLiveQuery)
 
-  // Home shows live results while you type. Leaving Home ends that (and clears the box).
   useEffect(() => {
     if (location.pathname !== '/') setLiveQuery('')
   }, [location.pathname, setLiveQuery])
@@ -459,12 +465,13 @@ export default function Navbar() {
     { label: 'My Profile', path: profilePath, icon: UserRound },
     { label: 'My Channel', path: channelPath, icon: Clapperboard },
     { label: 'My Vault', path: '/my-vault', icon: Library },
+    { label: 'My Manga', path: '/my-manga', icon: BookOpen },
+    { label: 'Creator Studio', path: '/studio', icon: LayoutDashboard },
+    { label: 'Music', path: '/music', icon: Music2 },
     { label: 'Upload Video', path: '/upload', icon: Upload },
     { label: 'Settings', path: '/settings', icon: Settings },
   ]
 
-  // Rendered through a plain function call (not <Component />) so React does not
-  // remount the whole dropdown, and reset its scroll position, on every state change.
   const renderNotificationDropdown = () => (
     <div
       role="dialog"
@@ -610,7 +617,10 @@ export default function Navbar() {
             onClick={loadNotifications}
             className="nv-btn nv-btn-ghost flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold"
           >
-            <RefreshCw size={14} className={notificationsLoading ? 'animate-spin' : ''} />
+            <RefreshCw
+              size={14}
+              className={notificationsLoading ? 'animate-spin' : ''}
+            />
             Refresh notifications
           </button>
         </div>
@@ -623,8 +633,6 @@ export default function Navbar() {
       id="site-navbar"
       className="sticky top-0 isolate z-[100] w-full"
     >
-      {/* The blur lives on its own layer: backdrop-filter on the header itself would
-          trap the mobile overlay (position: fixed) inside the 64px header. */}
       <div className="nv-header-bg absolute inset-0 -z-10" aria-hidden="true" />
 
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
@@ -649,17 +657,18 @@ export default function Navbar() {
           className="ml-4 hidden items-center gap-1 md:flex"
           aria-label="Main navigation"
         >
-          {navLinks.map(({ name, path }) => (
+          {navLinks.map(({ name, path, icon: Icon }) => (
             <NavLink
               key={path}
               to={path}
               end={path === '/'}
               className={({ isActive }) =>
-                `nv-link rounded-xl px-3.5 py-2 text-sm font-semibold ${
+                `nv-link flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${
                   isActive ? 'is-active' : ''
                 }`
               }
             >
+              <Icon size={16} />
               {name}
             </NavLink>
           ))}
@@ -709,7 +718,9 @@ export default function Navbar() {
                 }
                 aria-expanded={notificationsOpen}
                 aria-haspopup="dialog"
-                className={`nv-icon-btn relative ${notificationsOpen ? 'is-open' : ''}`}
+                className={`nv-icon-btn relative ${
+                  notificationsOpen ? 'is-open' : ''
+                }`}
               >
                 <Bell size={20} />
 
@@ -776,8 +787,6 @@ export default function Navbar() {
               </button>
 
               {profileOpen && (
-                // The outer wrapper has top padding instead of a margin so the pointer
-                // never crosses a dead gap, which used to close the menu mid-move.
                 <div
                   role="menu"
                   className="absolute right-0 top-full z-[120] w-64 pt-2"
@@ -859,7 +868,9 @@ export default function Navbar() {
             }}
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
             aria-expanded={mobileOpen}
-            className={`nv-icon-btn shrink-0 sm:hidden ${mobileOpen ? 'is-open' : ''}`}
+            className={`nv-icon-btn shrink-0 sm:hidden ${
+              mobileOpen ? 'is-open' : ''
+            }`}
           >
             {mobileOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
@@ -991,14 +1002,6 @@ export default function Navbar() {
       )}
 
       <style>{`
-        /*
-         * Scoped to #site-navbar so no other component is affected.
-         * Every foreground colour is paired with its own background through the
-         * contrast-aware tokens theme.js calculates (--theme-text-on-*), so text
-         * is readable on every theme. Colours are set here, not with Tailwind
-         * colour utilities, because the global button/a resets in index.css are
-         * unlayered and would otherwise override them.
-         */
         #site-navbar {
           --nv-bg: var(--theme-background, #09090b);
           --nv-surface: var(--theme-surface, #151515);
@@ -1007,19 +1010,15 @@ export default function Navbar() {
           --nv-primary: var(--theme-primary, #ff6a00);
           --nv-secondary: var(--theme-secondary, #ff8c42);
           --nv-glow: var(--theme-glow, rgba(255, 106, 0, 0.25));
-
           --nv-on-bg: var(--theme-text-on-background, #ffffff);
           --nv-on-elevated: var(--theme-text-on-elevated, #ffffff);
           --nv-on-primary: var(--theme-text-on-primary, #18181b);
           --nv-on-secondary: var(--theme-text-on-secondary, #18181b);
-
           --nv-muted: var(--theme-text-muted, #a1a1aa);
           --nv-brand: var(--theme-text-brand, #ff6a00);
           --nv-danger: #f87171;
-
           --nv-hover: color-mix(in srgb, var(--nv-on-bg) 8%, transparent);
           --nv-tint: color-mix(in srgb, var(--nv-primary) 14%, transparent);
-
           color: var(--nv-on-bg);
         }
 
@@ -1041,7 +1040,6 @@ export default function Navbar() {
           text-underline-offset: 3px;
         }
 
-        /* ---- Navigation links ---- */
         #site-navbar .nv-link {
           position: relative;
           color: var(--nv-muted);
@@ -1058,7 +1056,6 @@ export default function Navbar() {
           background-color: var(--nv-hover);
         }
 
-        /* The active page is marked by a bar, not only by colour. */
         #site-navbar .nv-link.is-active::after {
           content: "";
           position: absolute;
@@ -1079,7 +1076,6 @@ export default function Navbar() {
 
         #site-navbar .nv-link-mobile svg { color: var(--nv-brand); }
 
-        /* ---- Icon buttons ---- */
         #site-navbar .nv-icon-btn {
           display: inline-flex;
           align-items: center;
@@ -1108,7 +1104,6 @@ export default function Navbar() {
           border-radius: 0.5rem;
         }
 
-        /* In menus the icon buttons sit on the elevated surface. */
         #site-navbar .nv-menu .nv-icon-btn { color: var(--nv-muted); }
         #site-navbar .nv-menu .nv-icon-btn:hover { color: var(--nv-brand); }
 
@@ -1119,7 +1114,6 @@ export default function Navbar() {
 
         #site-navbar .nv-menu .nv-icon-btn-danger:hover { color: var(--nv-danger); }
 
-        /* ---- Search ---- */
         #site-navbar .nv-search {
           display: inline-flex;
           align-items: center;
@@ -1138,22 +1132,16 @@ export default function Navbar() {
           background-color: var(--nv-hover);
         }
 
-        /* From 1024px the full SearchBox replaces this icon button. */
         @media (min-width: 1024px) {
           #site-navbar .nv-search { display: none; }
         }
 
-        /* ---- Buttons ---- */
         #site-navbar .nv-btn {
           display: inline-flex;
           align-items: center;
           justify-content: center;
           border: 1px solid transparent;
-          transition:
-            background-color 180ms ease,
-            border-color 180ms ease,
-            box-shadow 180ms ease,
-            transform 180ms ease;
+          transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
         }
 
         #site-navbar .nv-btn-primary {
@@ -1182,7 +1170,6 @@ export default function Navbar() {
 
         #site-navbar .nv-menu .nv-btn-ghost { color: var(--nv-on-elevated); }
 
-        /* ---- Avatars ---- */
         #site-navbar .nv-avatar {
           background-color: var(--nv-primary);
           color: var(--nv-on-primary);
@@ -1206,7 +1193,6 @@ export default function Navbar() {
         #site-navbar .nv-chevron { color: var(--nv-muted); }
         #site-navbar .nv-profile-btn.is-open .nv-chevron { color: var(--nv-brand); }
 
-        /* ---- Badges ---- */
         #site-navbar .nv-count {
           background-color: var(--nv-primary);
           color: var(--nv-on-primary);
@@ -1215,7 +1201,6 @@ export default function Navbar() {
 
         #site-navbar .nv-unread-dot { background-color: var(--nv-primary); }
 
-        /* ---- Menus and panels ---- */
         #site-navbar .nv-menu {
           background-color: var(--nv-elevated);
           border: 1px solid var(--nv-border);
@@ -1231,16 +1216,19 @@ export default function Navbar() {
           transition: color 180ms ease, background-color 180ms ease;
         }
 
-        #site-navbar .nv-menu-item svg { color: var(--nv-muted); transition: color 180ms ease; }
+        #site-navbar .nv-menu-item svg {
+          color: var(--nv-muted);
+          transition: color 180ms ease;
+        }
 
         #site-navbar .nv-menu-item:hover { background-color: var(--nv-tint); }
         #site-navbar .nv-menu-item:hover svg { color: var(--nv-brand); }
-
         #site-navbar .nv-mobile-panel .nv-menu-item { color: var(--nv-on-bg); }
 
         #site-navbar .nv-menu-item-danger { color: var(--nv-danger); }
         #site-navbar .nv-menu-item-danger svg,
         #site-navbar .nv-menu-item-danger:hover svg { color: var(--nv-danger); }
+
         #site-navbar .nv-menu-item-danger:hover {
           background-color: color-mix(in srgb, var(--nv-danger) 14%, transparent);
         }
@@ -1252,6 +1240,7 @@ export default function Navbar() {
 
         #site-navbar .nv-notif:hover { background-color: var(--nv-hover); }
         #site-navbar .nv-notif.is-unread { background-color: var(--nv-tint); }
+
         #site-navbar .nv-notif.is-unread:hover {
           background-color: color-mix(in srgb, var(--nv-primary) 20%, transparent);
         }
@@ -1262,7 +1251,6 @@ export default function Navbar() {
           color: var(--nv-brand);
         }
 
-        /* ---- Mobile ---- */
         #site-navbar .nv-scrim {
           background-color: rgba(0, 0, 0, 0.55);
           cursor: default;
@@ -1283,7 +1271,6 @@ export default function Navbar() {
 
         #site-navbar .nv-row:hover { border-color: var(--nv-primary); }
 
-        /* On phones the notification panel spans the screen instead of overflowing it. */
         @media (max-width: 639px) {
           #site-navbar .nv-notif-panel {
             position: fixed;
@@ -1294,7 +1281,6 @@ export default function Navbar() {
           }
         }
 
-        /* ---- Focus ---- */
         #site-navbar a:focus-visible,
         #site-navbar button:focus-visible {
           outline: 2px solid var(--nv-brand);
